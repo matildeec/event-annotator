@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Event Annotator</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div id="app" v-cloak>
+    <!-- LAUNCHER SCREEN (when started without --project) -->
+    <div class="launcher-wrap" v-if="launcherMode">
+      <div class="launcher-header">
+        <h1>Event Annotator</h1>
+        <p class="launcher-sub">Annotazione locale di eventi legislativi · salvataggio automatico in <code>{{ workspacePath }}</code></p>
+      </div>
+
+      <div class="launcher-grid">
+        <div class="launcher-card">
+          <h2>Nuovo progetto da CSV</h2>
+          <div class="form-row">
+            <label>File CSV delle leggi</label>
+            <input type="file" accept=".csv,text/csv" @change="onFileSelected" />
+          </div>
+          <div class="form-row two-col">
+            <div>
+              <label>Nome progetto</label>
+              <input type="text" v-model="uploadForm.name" placeholder="es. test60" />
+            </div>
+            <div>
+              <label>ID annotatore</label>
+              <input type="text" v-model="uploadForm.user" placeholder="es. ME" />
+            </div>
+          </div>
+          <details class="advanced-cols">
+            <summary>Nomi colonne CSV (default: case_id, lavori_preparatori)</summary>
+            <div class="form-row two-col">
+              <div>
+                <label>Colonna ID</label>
+                <input type="text" v-model="uploadForm.id_column" />
+              </div>
+              <div>
+                <label>Colonna testo</label>
+                <input type="text" v-model="uploadForm.text_column" />
+              </div>
+            </div>
+          </details>
+          <div class="banner banner-err" v-if="uploadError">{{ uploadError }}</div>
+          <button class="btn-primary" @click="submitUpload" :disabled="!uploadForm.csv_text || uploading">
+            {{ uploading ? "Caricamento..." : "Carica CSV e inizia" }}
+          </button>
+        </div>
+
+        <div class="launcher-card">
+          <h2>Riprendi progetto salvato</h2>
+          <p class="empty-launcher" v-if="savedProjects.length === 0">
+            Nessun progetto salvato nella cartella di lavoro.
+          </p>
+          <div class="saved-list" v-else>
+            <div class="saved-item" v-for="p in savedProjects" :key="p.name">
+              <div>
+                <strong>{{ p.label }}</strong>
+                <div class="saved-meta">{{ p.num_docs }} leggi · modalità {{ p.mode }}</div>
+              </div>
+              <div class="saved-actions">
+                <button
+                  v-for="u in p.users"
+                  :key="u"
+                  class="btn-secondary"
+                  @click="openSavedProject(p.name, u)"
+                >Apri ({{ u }})</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MAIN ANNOTATOR SCREEN -->
+    <template v-else-if="project && currentDoc">
+      <!-- Fixed 2-row Header -->
+      <header class="app-header">
+        <!-- Row 1: Fixed navigation bar -->
+        <div class="topbar-nav">
+          <div class="nav-left">
+            <button class="btn-ghost" v-if="!project.locked" @click="backToLauncher" title="Torna ai progetti">
+              ← Progetti
+            </button>
+            <span class="proj-badge">{{ project.name }} · {{ project.user }}</span>
+            <span class="badge badge-warn" v-if="!project.blind">NOT BLIND</span>
+          </div>
+
+          <div class="nav-center">
+            <button class="btn-nav" @click="prevDoc" :disabled="currentIndex === 0" title="Ctrl/Cmd+←">←</button>
+            <select class="doc-select" :value="currentIndex" @change="openDoc(Number($event.target.value))">
+              <option v-for="(d, i) in project.documents" :key="d.case_id" :value="i">
+                {{ i + 1 }} / {{ project.documents.length }} — {{ d.case_id }} ({{ d.status }})
+              </option>
+            </select>
+            <button class="btn-nav" @click="nextDoc" :disabled="currentIndex >= project.documents.length - 1" title="Ctrl/Cmd+→">→</button>
+          </div>
+
+          <div class="nav-right">
+            <span class="pill pill-err" v-if="validation.errors.length">E: {{ validation.errors.length }}</span>
+            <span class="pill pill-warn" v-if="validation.warnings.length">W: {{ validation.warnings.length }}</span>
+            <span class="save-state" :class="saveState" :title="'Salvataggio automatico in: ' + project.output_file">
+              {{ saveState }}
+            </span>
+            <button class="btn-export" @click="exportJson" title="Valida e scarica il file JSON annotato">
+              Export JSON
+            </button>
+            <button class="btn-guidelines" @click="showGuidelines = true" title="Apri linee guida e codebook (G)">
+              Guidelines
+            </button>
+            <button class="btn-ghost" @click="showHelp = true" title="Shortcuts e percorso file (?)">?</button>
+          </div>
+        </div>
+
+        <!-- Row 2: Current law metadata + status -->
+        <div class="topbar-doc">
+          <div class="doc-info">
+            <strong class="doc-id">{{ currentDoc.case_id }}</strong>
+            <span class="leg-badge" v-if="docMeta.legislature" title="Legislatura">
+              Leg. {{ docMeta.legislature }}
+            </span>
+            <span class="meta meta-law" v-if="docMeta.lawNumber">{{ docMeta.lawNumber }}</span>
+            <span
+              class="meta"
+              v-if="docMeta.guDate"
+              title="Data di pubblicazione in Gazzetta Ufficiale (non è un evento da annotare)"
+            >
+              <span class="meta-k">G.U.</span> {{ docMeta.guDate }}
+            </span>
+            <span class="meta" v-if="docMeta.articles">{{ docMeta.articles }} art.</span>
+            <span class="meta" v-for="(val, key) in docMeta.extra" :key="key" :title="key + ': ' + val">
+              <span class="meta-k">{{ key }}:</span> {{ val }}
+            </span>
+          </div>
+
+          <div class="doc-controls">
+            <select class="status-select" :class="'st-' + status.status" v-model="status.status" @change="scheduleSave()">
+              <option value="todo">todo</option>
+              <option value="in_progress">in_progress</option>
+              <option value="done" :disabled="validation.errors.length > 0">done</option>
+            </select>
+            <label class="checkbox-inline">
+              <input type="checkbox" v-model="status.uncertain" @change="scheduleSave()" />
+              uncertain
+            </label>
+            <input class="doc-note" type="text" v-model="status.note" @input="scheduleSave()" placeholder="Nota documento..." />
+          </div>
+        </div>
+      </header>
+
+      <!-- Main two-panel workspace -->
+      <main class="workspace">
+        <!-- Left: text -->
+        <section class="panel text-panel">
+          <div class="panel-bar">
+            <span>Seleziona una frase e premi <strong>1–8</strong> per creare un evento · le date in giallo non sono ancora negli eventi</span>
+          </div>
+          <div class="text-scroll">
+            <div class="law-desc-card" v-if="docMeta.description">
+              <span class="law-desc-label">Oggetto della legge</span>
+              <p class="law-desc-text">{{ docMeta.description }}</p>
+            </div>
+            <div class="law-section" v-for="(sec, sIdx) in currentDoc.sections" :key="sIdx">
+              <div class="section-header" v-if="sec.header || sec.chamber">
+                <span class="chamber-tag" :class="sec.chamber || 'none'">{{ sec.chamber || 'testo' }}</span>
+                <span class="header-raw">{{ sec.header }}</span>
+              </div>
+              <div class="section-body" :data-start="sec.start" :data-chamber="sec.chamber || ''"><span
+                v-for="(chunk, cIdx) in sectionChunks(sec)"
+                :key="cIdx"
+                :class="{
+                  'span-linked': chunk.isLinked,
+                  'span-active': chunk.isActive,
+                  'date-uncovered': chunk.isUncoveredDate
+                }"
+                @click="chunk.rowIdx !== null && selectRow(chunk.rowIdx)"
+              >{{ displayText(chunk.text) }}</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right: events panel -->
+        <section class="panel events-panel">
+          <div class="panel-bar actions-bar">
+            <div class="activity-buttons">
+              <button
+                v-for="(act, idx) in project.enums.activities"
+                :key="act"
+                class="btn-act"
+                :class="'act-' + act"
+                @mousedown.prevent
+                @click="createEventFromActivity(act)"
+                :title="`Tasto ${idx + 1}: aggiungi ${act}`"
+              ><kbd>{{ idx + 1 }}</kbd> {{ act }}</button>
+            </div>
+            <div class="history-buttons">
+              <button @click="undo" :disabled="!canUndo" title="Ctrl/Cmd+Z">Undo</button>
+              <button @click="redo" :disabled="!canRedo" title="Shift+Ctrl/Cmd+Z">Redo</button>
+            </div>
+          </div>
+
+          <!-- Document-level errors & warnings -->
+          <div class="banner banner-err" v-for="(e, i) in docErrors" :key="'de'+i">{{ e.message }}</div>
+          <div class="banner banner-warn" v-for="(w, i) in docWarnings" :key="'dw'+i">{{ w.message }}</div>
+
+          <div class="events-scroll">
+            <p class="empty-hint" v-if="events.length === 0">
+              Nessun evento. Seleziona una frase a sinistra e premi un tasto <strong>1–8</strong>.
+            </p>
+
+            <div
+              v-for="(ev, idx) in events"
+              :key="idx"
+              :data-row="idx"
+              class="event-card"
+              :class="[
+                'card-' + ev.activity,
+                {
+                  selected: selectedRow === idx,
+                  'has-error': rowErrors(idx).length,
+                  'has-warn': !rowErrors(idx).length && rowWarnings(idx).length,
+                  'is-dragging': dragFromRow === idx,
+                  'drag-over': dragOverRow === idx && dragFromRow !== idx
+                }
+              ]"
+              :draggable="dragArmedRow === idx"
+              @dragstart="onDragStart(idx, $event)"
+              @dragover.prevent="onDragOver(idx)"
+              @dragleave="onDragLeave(idx)"
+              @drop.prevent="onDrop(idx)"
+              @dragend="onDragEnd"
+              @click="selectRow(idx)"
+              @mouseenter="hoveredRow = idx"
+              @mouseleave="hoveredRow = null"
+            >
+              <div class="card-header">
+                <div class="card-header-left">
+                  <span
+                    class="drag-handle"
+                    title="Trascina per spostare l'evento"
+                    @mousedown="dragArmedRow = idx"
+                    @mouseup="dragArmedRow = null"
+                  >⋮⋮</span>
+                  <span class="seq">#{{ idx + 1 }}</span>
+                  <select class="act-select" v-model="ev.activity" @change="onActivityChange(ev)">
+                    <option v-for="a in project.enums.activities" :key="a" :value="a">{{ a }}</option>
+                  </select>
+                  <select class="chamber-select" v-model="ev.chamber" @change="onEdit()" title="Camera">
+                    <option v-for="c in project.enums.chambers" :key="c" :value="c">{{ c }}</option>
+                  </select>
+                </div>
+
+                <div class="row-tools">
+                  <button
+                    class="btn-link-text"
+                    :class="{ linked: spansByRow[idx] && spansByRow[idx].length > 0 }"
+                    @mousedown.prevent
+                    @click.stop="linkSelectionToRow(idx)"
+                    title="Seleziona una frase nel testo a sinistra e clicca qui (o premi L)"
+                  >{{ spansByRow[idx] && spansByRow[idx].length ? '+ Frase' : 'Collega frase' }}</button>
+                  <button
+                    v-if="spansByRow[idx] && spansByRow[idx].length"
+                    @click.stop="clearRowSpans(idx)"
+                    title="Rimuovi evidenziazione nel testo"
+                  >Scollega</button>
+                  <button @click.stop="duplicateRow(idx)" title="Duplica riga (Ctrl/Cmd+D)">Dup</button>
+                  <button class="btn-del" @click.stop="deleteRow(idx)" title="Elimina (Del)">×</button>
+                </div>
+              </div>
+
+              <div class="card-row-core">
+                <div class="date-picker" @click.stop>
+                  <span class="field-label">Data:</span>
+                  <select
+                    class="date-day"
+                    v-model="datePartsByRow[idx].d"
+                    @change="onDatePartChange(idx)"
+                    title="Giorno"
+                  >
+                    <option value="">GG</option>
+                    <option v-for="day in daysForRow(idx)" :key="day" :value="day">{{ day }}</option>
+                  </select>
+                  <select
+                    class="date-month"
+                    v-model="datePartsByRow[idx].m"
+                    @change="onDatePartChange(idx)"
+                    title="Mese"
+                  >
+                    <option value="">Mese</option>
+                    <option v-for="mo in MONTHS_IT" :key="mo.val" :value="mo.val">{{ mo.label }}</option>
+                  </select>
+                  <input
+                    type="number"
+                    class="date-year"
+                    min="1948"
+                    max="2027"
+                    placeholder="AAAA"
+                    v-model="datePartsByRow[idx].y"
+                    @input="onDatePartChange(idx)"
+                    title="Anno (1948–2027)"
+                  />
+                  <button
+                    class="date-clear"
+                    v-if="datePartsByRow[idx].d || datePartsByRow[idx].m || datePartsByRow[idx].y"
+                    @click="clearDate(idx)"
+                    title="Imposta data a null"
+                  >×</button>
+                </div>
+
+                <!-- Sede: static badge for richiesta_parere, select only when relevant -->
+                <div class="core-item" v-if="ev.activity === 'richiesta_parere'">
+                  <span class="field-label">Sede:</span>
+                  <span class="sede-fixed">consultiva</span>
+                </div>
+                <div class="core-item" v-else-if="showField(ev, 'sede')">
+                  <span class="field-label">Sede:</span>
+                  <select
+                    :value="ev.sede || ''"
+                    @change="onSedeChange(ev, $event.target.value)"
+                  >
+                    <option value="">—</option>
+                    <option v-for="s in project.enums.sedi" :key="s" :value="s">{{ s }}</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="card-row-fields">
+                <!-- Commissions (assegnazione, richiesta_parere, esame_commissione, approvazione, stralcio) -->
+                <div class="field-group" v-if="showField(ev, 'commissions')">
+                  <span class="field-label">Comm:</span>
+                  <div class="quick-comms" v-if="selectedRow === idx">
+                    <button
+                      v-for="n in 14"
+                      :key="n"
+                      class="comm-btn"
+                      :class="{ active: ev.commissions.includes('COMMISSIONE ' + n) }"
+                      @click.stop="toggleCommission(ev, n)"
+                    >{{ n }}</button>
+                  </div>
+                  <div class="chips">
+                    <span class="chip" v-for="(c, ci) in ev.commissions" :key="c">
+                      {{ c }} <button @click.stop="removeChip(ev, 'commissions', ci)">×</button>
+                    </span>
+                    <div class="combo-wrap">
+                      <input
+                        class="chip-input upper-input"
+                        type="text"
+                        placeholder="+ organo (Invio)"
+                        :value="openOrganRow === idx ? organQuery : ''"
+                        @focus="openOrganMenu(idx, $event.target.value)"
+                        @input="organQuery = $event.target.value"
+                        @keydown.enter.prevent="commitOrganInput(ev, $event)"
+                        @keydown.escape="openOrganRow = null"
+                        @blur="onOrganBlur(ev, $event)"
+                      />
+                      <div class="combo-menu" v-if="openOrganRow === idx && filteredBodies.length">
+                        <button
+                          type="button"
+                          class="combo-item"
+                          v-for="body in filteredBodies"
+                          :key="body"
+                          @mousedown.prevent="pickOrganBody(ev, body)"
+                        >{{ body }}</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Persons + co_firmatari (presentazione, relazione) -->
+                <div class="field-group" v-if="showField(ev, 'persons') || showField(ev, 'co_firmatari')">
+                  <span class="field-label" v-if="showField(ev, 'persons')">
+                    {{ ev.activity === 'relazione' ? 'Relatori:' : 'Proponenti:' }}
+                  </span>
+                  <div class="chips" v-if="showField(ev, 'persons')">
+                    <span class="chip" v-for="(p, pi) in ev.persons" :key="p">
+                      {{ p }} <button @click.stop="removeChip(ev, 'persons', pi)">×</button>
+                    </span>
+                    <input
+                      class="chip-input upper-input"
+                      type="text"
+                      placeholder="+ nome e cognome (Invio)"
+                      @keydown.enter.prevent="addChip(ev, 'persons', $event, true)"
+                      @blur="addChip(ev, 'persons', $event, true)"
+                    />
+                  </div>
+                  <label class="checkbox-inline" v-if="showField(ev, 'co_firmatari')">
+                    <input type="checkbox" v-model="ev.co_firmatari" @change="onEdit()" /> co_firmatari
+                  </label>
+                </div>
+
+                <!-- con_modificazioni + atti_unificati (approvazione, esame_aula, esame_commissione, relazione, stralcio) -->
+                <div class="field-group flags-group" v-if="showField(ev, 'con_modificazioni') || showField(ev, 'atti_unificati')">
+                  <label class="checkbox-inline" v-if="showField(ev, 'con_modificazioni')">
+                    <input type="checkbox" v-model="ev.con_modificazioni" @change="onEdit()" /> con_modificazioni
+                  </label>
+                  <template v-if="showField(ev, 'atti_unificati')">
+                    <span class="field-label">Atti unif.:</span>
+                    <div class="chips">
+                      <span class="chip" v-for="(u, ui) in ev.atti_unificati" :key="u">
+                        {{ u }} <button @click.stop="removeChip(ev, 'atti_unificati', ui)">×</button>
+                      </span>
+                      <input
+                        class="chip-input small"
+                        type="text"
+                        placeholder="+ n. atto"
+                        @keydown.enter.prevent="addChip(ev, 'atti_unificati', $event, false)"
+                        @blur="addChip(ev, 'atti_unificati', $event, false)"
+                      />
+                    </div>
+                  </template>
+                </div>
+              </div>
+
+              <!-- Row errors & warnings -->
+              <div class="row-issue err" v-for="(e, ei) in rowErrors(idx)" :key="'e'+ei">{{ e.message }}</div>
+              <div class="row-issue warn" v-for="(w, wi) in rowWarnings(idx)" :key="'w'+wi">{{ w.message }}</div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </template>
+
+    <!-- Export Validation Errors Modal -->
+    <div class="modal-backdrop" v-if="exportErrorsModal.length" @click.self="exportErrorsModal = []">
+      <div class="modal">
+        <div class="modal-head">
+          <h3>Export bloccato: {{ exportErrorsModal.length }} errori di validazione</h3>
+          <button @click="exportErrorsModal = []">Chiudi</button>
+        </div>
+        <p class="modal-note">
+          Clicca su un documento per aprirlo e completarlo, oppure scarica una bozza parziale non validata.
+        </p>
+        <div class="export-err-list">
+          <div
+            class="export-err-item"
+            v-for="(err, i) in exportErrorsModal.slice(0, 60)"
+            :key="i"
+            @click="jumpToDocId(err.case_id)"
+          >
+            <strong>{{ err.case_id }}</strong>
+            <span v-if="err.row !== null"> (riga {{ err.row + 1 }})</span>: {{ err.message }}
+          </div>
+          <div class="export-err-more" v-if="exportErrorsModal.length > 60">
+            ... e altri {{ exportErrorsModal.length - 60 }} errori.
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn-secondary" @click="downloadDraft">Scarica bozza non validata (JSON)</button>
+          <button class="btn-primary" @click="exportErrorsModal = []">OK</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Guidelines & Codebook Modal -->
+    <div class="modal-backdrop" v-if="showGuidelines" @click.self="showGuidelines = false">
+      <div class="modal modal-wide">
+        <div class="modal-head">
+          <h3>Guidelines &amp; Codebook</h3>
+          <button class="btn-secondary" @click="showGuidelines = false">Chiudi</button>
+        </div>
+        <div class="guidelines-md" v-if="project && project.guidelines" v-html="guidelinesHtml"></div>
+        <p class="modal-note" v-else>Nessuna linea guida trovata in <code>annotator/guidelines.md</code>.</p>
+      </div>
+    </div>
+
+    <!-- Help & Shortcuts Modal -->
+    <div class="modal-backdrop" v-if="showHelp" @click.self="showHelp = false">
+      <div class="modal">
+        <div class="modal-head">
+          <h3>Shortcuts &amp; Salvataggio</h3>
+          <button @click="showHelp = false">Chiudi</button>
+        </div>
+        <p class="save-path" v-if="project">
+          <strong>File di lavoro salvato su disco:</strong><br />
+          <code>{{ project.output_file }}</code>
+        </p>
+        <ul class="shortcuts-list">
+          <li><kbd>1–8</kbd> Crea evento dalla selezione corrente</li>
+          <li><kbd>L</kbd> Collega la frase selezionata all'evento scelto</li>
+          <li><kbd>J</kbd> / <kbd>K</kbd> Riga successiva / precedente</li>
+          <li><kbd>Alt+↑</kbd> / <kbd>Alt+↓</kbd> Sposta riga</li>
+          <li><kbd>Ctrl/Cmd+D</kbd> Duplica riga (focus immediato sul giorno)</li>
+          <li><kbd>Ctrl/Cmd+Z</kbd> / <kbd>Shift+Ctrl/Cmd+Z</kbd> Undo / Redo</li>
+          <li><kbd>Ctrl/Cmd+←</kbd> / <kbd>→</kbd> Documento precedente / successivo</li>
+          <li><kbd>G</kbd> Apri / chiudi Guidelines &amp; Codebook</li>
+          <li><kbd>?</kbd> Apri / chiudi questa finestra</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
