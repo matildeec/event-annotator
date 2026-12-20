@@ -1,6 +1,5 @@
 # Vendored verbatim from TheItalianLawmakingProcessDataset
 # Source: pipeline/04_post-processing/error_detection/flag.py
-# Commit: d9a1cf076f668f47f64edb4246db70f665d153d9 (branch: reviewer-revisions)
 # Copied: 2026-12-19
 
 #!/usr/bin/env python3

@@ -1,6 +1,5 @@
 # Vendored verbatim excerpts from TheItalianLawmakingProcessDataset
 # Source: pipeline/04_post-processing/postprocess_results.py (only the parts this project uses)
-# Commit: d9a1cf076f668f47f64edb4246db70f665d153d9 (branch: reviewer-revisions)
 # Copied: 2026-12-19
 
 import re

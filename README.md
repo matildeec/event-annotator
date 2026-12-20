@@ -18,6 +18,8 @@ It works for a single law as well as for hundreds: paste the text into a CSV, op
 
 > 🔒 **Privacy:** the page is fully static. Texts and annotations stay in your browser and are never sent anywhere.
 
+> 🧪 **Try it now:** download [`example-to-annotate.csv`](https://matildeec.github.io/italian-lawmaking-event-annotator/example-to-annotate.csv) (5 laws from 1985 to 2024, texts from Normattiva), open the [live app](https://matildeec.github.io/italian-lawmaking-event-annotator/) and load it in the first box.
+
 ## Features
 
 - **Review mode**: open an existing annotation file together with the CSV to check and correct it.
