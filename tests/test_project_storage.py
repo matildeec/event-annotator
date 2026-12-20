@@ -1,13 +1,10 @@
-from collections import Counter
-import csv
 import json
 from pathlib import Path
 
 import pytest
 
 from annotator.models import validate_events
-from annotator.project import assign_documents, split_texts
-from annotator.storage import format_annotation_json, freeze_files, sha256_file, validate_annotation_file
+from annotator.storage import format_annotation_json, validate_annotation_file
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -38,35 +35,6 @@ def _write_demo_csv(path: Path) -> Path:
         encoding="utf-8",
     )
     return path
-
-
-def test_assign_documents_balanced_and_reproducible():
-    docs = [f"LAW{i}" for i in range(6)]
-    users = ["A", "B", "C", "D"]
-    a1 = assign_documents(docs, users, per_doc=2, seed=42)
-    assert a1 == assign_documents(docs, users, per_doc=2, seed=42)
-    counts = Counter(d for assigned in a1.values() for d in assigned)
-    assert set(counts) == set(docs)
-    assert all(c == 2 for c in counts.values())
-    assert all(len(v) == 3 for v in a1.values())
-
-
-def test_split_writes_one_csv_per_user_preserving_rows(tmp_path: Path):
-    src = _write_demo_csv(tmp_path / "all.csv")
-    assignments = split_texts(src, ["A", "B"], tmp_path / "out", per_doc=1, seed=1)
-    with src.open(encoding="utf-8", newline="") as f:
-        original = {r["case_id"]: r for r in csv.DictReader(f)}
-
-    seen = []
-    for user in ("A", "B"):
-        with (tmp_path / "out" / f"texts_{user}.csv").open(encoding="utf-8", newline="") as f:
-            rows = list(csv.DictReader(f))
-        assert [r["case_id"] for r in rows] == [d for d in original if d in assignments[user]]  # ordine del CSV
-        assert all(r == original[r["case_id"]] for r in rows)  # testo identico, offset invariati
-        seen += [r["case_id"] for r in rows]
-    assert sorted(seen) == ["LAW1", "LAW2", "LAW3"]
-    record = json.loads((tmp_path / "out" / "assignments.json").read_text(encoding="utf-8"))
-    assert record["assignments"] == assignments and record["seed"] == 1
 
 
 def test_validate_requires_every_document_and_valid_events(tmp_path: Path):
@@ -105,13 +73,6 @@ def test_format_is_byte_compatible(tmp_path: Path):
     raw = format_annotation_json([{"case_id": "LAW1", "eventi": [_valid_event(persons=["NICOLÒ"])]}])
     assert not raw.endswith("\n")
     assert "NICOLÒ" in raw
-
-
-def test_freeze_copies_files_with_manifest(tmp_path: Path):
-    a = tmp_path / "annotation_A.json"
-    a.write_text("{}", encoding="utf-8")
-    manifest = json.loads(freeze_files([a], tmp_path / "frozen").read_text(encoding="utf-8"))
-    assert manifest["files"]["annotation_A.json"] == sha256_file(tmp_path / "frozen" / "annotation_A.json")
 
 
 @pytest.mark.parametrize("case", json.loads((FIXTURES / "validation_cases.json").read_text(encoding="utf-8")), ids=lambda c: c["name"])

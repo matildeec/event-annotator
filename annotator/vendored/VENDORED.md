@@ -8,5 +8,4 @@ Copied verbatim from `TheItalianLawmakingProcessDataset` (MIT License).
 | Local file | Source path in `TheItalianLawmakingProcessDataset` | Contents |
 |---|---|---|
 | `flag.py` | `pipeline/04_post-processing/error_detection/flag.py` | Whole file (stdlib only) |
-| `text_rules.py` | `pipeline/04_post-processing/postprocess_results.py` | `FIELD_MAPPING_*`, `ACTIVITY_*`, `PROCEDURAL_MODE_*`, `ROMAN_TO_ARABIC`, `TITLES_REGEX`, `canonicalize_commission_name`, `clean_persons` |
-| `text_rules.py` | `pipeline/04_post-processing/build_master_bill_registry.py` | `MONTHS_IT` |
+| `text_rules.py` | `pipeline/04_post-processing/postprocess_results.py` | `FIELD_MAPPING_*`, `ACTIVITY_*`, `PROCEDURAL_MODE_*`, `TITLES_REGEX` |

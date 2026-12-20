@@ -1,7 +1,5 @@
-"""Adapters for loading annotation files (native JSON, dataset JSONL, LLM extraction JSONL) and notes CSV."""
+"""Adapters for loading annotation files (native JSON, dataset JSONL, LLM extraction JSONL)."""
 
-import csv
-import io
 import json
 from pathlib import Path
 from typing import Any
@@ -136,54 +134,3 @@ def load_annotations(path: Path, valid_doc_ids: set[str] | None = None) -> dict[
 def detect_format(path: Path) -> str:
     _, fmt = load_annotations_text(path.read_text(encoding="utf-8-sig"))
     return fmt
-
-
-def parse_ref_event_rows(ref_event: str) -> list[int]:
-    """Converte ref_event ('3', '3-5', '') in indici riga 0-based."""
-    raw = (ref_event or "").strip()
-    if not raw:
-        return []
-    if "-" in raw:
-        parts = raw.split("-", 1)
-        try:
-            a, b = int(parts[0].strip()), int(parts[1].strip())
-            if 1 <= a <= b:
-                return [i - 1 for i in range(a, b + 1)]
-        except ValueError:
-            return []
-    try:
-        n = int(raw)
-        return [n - 1] if n >= 1 else []
-    except ValueError:
-        return []
-
-
-def load_notes_text(csv_text: str) -> dict[str, list[dict[str, Any]]]:
-    """Legge un CSV note/audit/disaccordi (colonne doc_id o law_id, ref_event, pred_event, attribute, verdict, note)."""
-    reader = csv.DictReader(io.StringIO(csv_text))
-    if not reader.fieldnames:
-        raise ValueError("Notes CSV is empty")
-    id_col = "doc_id" if "doc_id" in reader.fieldnames else ("law_id" if "law_id" in reader.fieldnames else None)
-    if not id_col:
-        raise ValueError("Notes CSV must contain column 'doc_id' or 'law_id'")
-
-    notes_by_doc: dict[str, list[dict[str, Any]]] = {}
-    for row in reader:
-        doc_id = (row.get(id_col) or "").strip()
-        if not doc_id:
-            continue
-        ref_raw = (row.get("ref_event") or "").strip()
-        entry = {
-            "ref_event": ref_raw,
-            "rows": parse_ref_event_rows(ref_raw),
-            "pred_event": (row.get("pred_event") or "").strip(),
-            "attribute": (row.get("attribute") or "").strip(),
-            "verdict": (row.get("verdict") or "").strip(),
-            "note": (row.get("note") or "").strip(),
-        }
-        notes_by_doc.setdefault(doc_id, []).append(entry)
-    return notes_by_doc
-
-
-def load_notes(path: Path) -> dict[str, list[dict[str, Any]]]:
-    return load_notes_text(path.read_text(encoding="utf-8-sig"))

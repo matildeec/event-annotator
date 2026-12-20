@@ -180,11 +180,11 @@
     "valid": false
   },
   {
-    "name": "date after 2027",
+    "name": "date in the future",
     "event": {
       "sequence_id": 1,
       "activity": "presentazione",
-      "date": "2028-01-01",
+      "date": "2999-01-01",
       "commissions": [],
       "sede": null,
       "persons": [

@@ -1,9 +1,6 @@
-from datetime import datetime, timezone
-import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import tempfile
 
 from annotator.adapters import load_annotations
@@ -51,25 +48,3 @@ def validate_annotation_file(
         errors += [{"case_id": doc_id, "row": r, "message": m} for r, m in validate_events(events)]
         warnings += [{"case_id": doc_id, "row": r, "message": m} for r, m in check_warnings(events, case_id=doc_id)]
     return errors, warnings
-
-
-def sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def freeze_files(files: list[Path], out_dir: Path) -> Path:
-    """Copia i file di annotazione consegnati in out_dir e registra gli SHA-256 in manifest.json."""
-    if not files:
-        raise ValueError("No annotation files to freeze")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    hashes: dict[str, str] = {}
-    for src in files:
-        if src.name in hashes:
-            raise ValueError(f"Duplicate file name: {src.name}")
-        dst = out_dir / src.name
-        shutil.copy2(src, dst)
-        hashes[src.name] = sha256_file(dst)
-    manifest = {"frozen_at": datetime.now(timezone.utc).isoformat(), "files": hashes}
-    manifest_path = out_dir / "manifest.json"
-    atomic_write_text(manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False))
-    return manifest_path

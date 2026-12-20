@@ -1,5 +1,6 @@
 // Logica pura del browser (nessun DOM): CSV, sezioni Camera/Senato, date, validazione, file di lavoro.
-// Le regole di schema sono un port di annotator/models.py; l'autorità finale resta `annotator validate`.
+// Le regole di schema sono un port di annotator/models.py (messaggi in italiano per l'interfaccia);
+// l'autorità finale resta `annotator validate`.
 
 export const ACTIVITIES = [
   "presentazione",
@@ -118,9 +119,28 @@ const DATE_MENTION_RE = new RegExp(
   "gi"
 );
 
-/** Intervalli [start, end] delle date nel testo, solo per evidenziarle. */
-export function findDateSpans(text) {
-  return [...text.matchAll(DATE_MENTION_RE)].map((m) => [m.index, m.index + m[0].length]);
+const MONTH_NUM = Object.fromEntries(MONTHS.split("|").map((m, i) => [m, String(i + 1).padStart(2, "0")]));
+
+/** Date nel testo: [{start, end, dates: ["AAAA-MM-GG", ...]}]. Senza anno eredita quello della data successiva
+ * ("11 febbraio; 9 dicembre 1998"); se manca del tutto, dates è vuoto. */
+export function findDateEntries(text) {
+  const groups = [...text.matchAll(DATE_MENTION_RE)].map((m) => ({
+    start: m.index,
+    end: m.index + m[0].length,
+    days: (m[1].match(/\d{1,2}/g) || []).map(Number).filter((d) => d >= 1 && d <= 31),
+    month: MONTH_NUM[m[2].toLowerCase()],
+    year: m[3] || null,
+  }));
+  let year = null;
+  for (const g of [...groups].reverse()) {
+    if (g.year) year = g.year;
+    else g.year = year;
+  }
+  return groups.map(({ start, end, days, month, year: y }) => ({
+    start,
+    end,
+    dates: y ? days.map((d) => `${y}-${month}-${String(d).padStart(2, "0")}`) : [],
+  }));
 }
 
 // ---------- Validazione (port di models.py) ----------
@@ -130,58 +150,58 @@ const isStrList = (v) => Array.isArray(v) && v.every((x) => typeof x === "string
 
 function fieldErrors(ev) {
   const errs = [];
-  for (const k of Object.keys(ev)) if (!EVENT_KEYS.includes(k)) errs.push(`${k}: Extra inputs are not permitted`);
-  for (const k of EVENT_KEYS) if (!(k in ev)) errs.push(`${k}: Field required`);
+  for (const k of Object.keys(ev)) if (!EVENT_KEYS.includes(k)) errs.push(`${k}: campo non previsto`);
+  for (const k of EVENT_KEYS) if (!(k in ev)) errs.push(`${k}: campo mancante`);
   const has = (k) => k in ev;
 
   if (has("sequence_id") && !(Number.isInteger(ev.sequence_id) && ev.sequence_id >= 1))
-    errs.push("sequence_id: must be an integer >= 1");
-  if (has("activity") && !ACTIVITIES.includes(ev.activity)) errs.push(`activity: must be one of ${ACTIVITIES.join(", ")}`);
+    errs.push("sequence_id: deve essere un intero ≥ 1");
+  if (has("activity") && !ACTIVITIES.includes(ev.activity)) errs.push(`activity: valore non valido (${ACTIVITIES.join(", ")})`);
   if (has("date") && ev.date !== null) {
-    if (typeof ev.date !== "string" || !ISO_DATE_RE.test(ev.date)) errs.push("date: date must be YYYY-MM-DD");
+    if (typeof ev.date !== "string" || !ISO_DATE_RE.test(ev.date)) errs.push("Data: formato non valido (AAAA-MM-GG)");
     else {
       const [y, m, d] = ev.date.split("-").map(Number);
       const real = new Date(Date.UTC(y, m - 1, d));
       if (real.getUTCFullYear() !== y || real.getUTCMonth() !== m - 1 || real.getUTCDate() !== d)
-        errs.push("date: not a real calendar date");
-      else if (ev.date < "1948-01-01" || ev.date > "2027-12-31")
-        errs.push("date: date must be between 1948-01-01 and 2027-12-31");
+        errs.push("Data: giorno inesistente nel calendario");
+      else if (ev.date < "1948-01-01" || ev.date > new Date().toLocaleDateString("sv-SE")) // sv-SE = AAAA-MM-GG, data locale
+        errs.push("Data: deve essere tra il 1948 e oggi");
     }
   }
   if (has("commissions")) {
-    if (!isStrList(ev.commissions)) errs.push("commissions: must be a list of strings");
-    else for (const c of ev.commissions) if (!c || c !== c.toUpperCase()) errs.push(`commissions: commission must be non-empty uppercase: '${c}'`);
+    if (!isStrList(ev.commissions)) errs.push("commissions: deve essere una lista di testi");
+    else for (const c of ev.commissions) if (!c || c !== c.toUpperCase()) errs.push(`Organo non valido (vuoto o non in maiuscolo): '${c}'`);
   }
-  if (has("sede") && ev.sede !== null && !SEDI.includes(ev.sede)) errs.push(`sede: must be null or one of ${SEDI.join(", ")}`);
+  if (has("sede") && ev.sede !== null && !SEDI.includes(ev.sede)) errs.push(`Sede non valida (${SEDI.join(", ")})`);
   if (has("persons")) {
-    if (!isStrList(ev.persons)) errs.push("persons: must be a list of strings");
+    if (!isStrList(ev.persons)) errs.push("persons: deve essere una lista di testi");
     else
       for (const p of ev.persons) {
-        if (!p || p !== p.toUpperCase()) errs.push(`persons: person must be non-empty uppercase: '${p}'`);
-        else if (p.toLowerCase().includes("ed altri")) errs.push("persons: persons must not contain 'ed altri' (use co_firmatari)");
+        if (!p || p !== p.toUpperCase()) errs.push(`Persona non valida (vuota o non in maiuscolo): '${p}'`);
+        else if (p.toLowerCase().includes("ed altri")) errs.push("Persone: non scrivere 'ed altri', spunta co_firmatari");
       }
   }
-  for (const k of ["co_firmatari", "con_modificazioni"]) if (has(k) && typeof ev[k] !== "boolean") errs.push(`${k}: must be true or false`);
-  if (has("atti_unificati") && !isStrList(ev.atti_unificati)) errs.push("atti_unificati: must be a list of strings");
-  if (has("chamber") && !CHAMBERS.includes(ev.chamber)) errs.push("chamber: must be camera or senato");
+  for (const k of ["co_firmatari", "con_modificazioni"]) if (has(k) && typeof ev[k] !== "boolean") errs.push(`${k}: deve essere vero o falso`);
+  if (has("atti_unificati") && !isStrList(ev.atti_unificati)) errs.push("atti_unificati: deve essere una lista di testi");
+  if (has("chamber") && !CHAMBERS.includes(ev.chamber)) errs.push("Camera: deve essere camera o senato");
   return errs;
 }
 
 /** Lista di {row, message}; row=null per errori di documento. Come models.validate_events. */
 export function validateEvents(events) {
-  if (!events || !events.length) return [{ row: null, message: "Document must contain at least one event" }];
+  if (!events || !events.length) return [{ row: null, message: "La legge deve avere almeno un evento" }];
   const out = [];
   events.forEach((ev, row) => {
     if (!ev || typeof ev !== "object" || Array.isArray(ev)) {
-      out.push({ row, message: "Event must be an object" });
+      out.push({ row, message: "Evento non valido" });
       return;
     }
     const errs = fieldErrors(ev);
     // Come il model_validator Pydantic: i vincoli incrociati solo se i campi sono validi
     if (!errs.length) {
-      if (ev.activity === "richiesta_parere" && ev.sede !== "consultiva") errs.push("richiesta_parere requires sede='consultiva'");
+      if (ev.activity === "richiesta_parere" && ev.sede !== "consultiva") errs.push("richiesta_parere richiede sede consultiva");
       if (["presentazione", "esame_aula", "relazione"].includes(ev.activity) && ev.sede !== null)
-        errs.push(`${ev.activity} requires sede=null`);
+        errs.push(`${ev.activity}: la sede deve restare vuota`);
     }
     errs.forEach((message) => out.push({ row, message }));
   });
@@ -204,14 +224,14 @@ export function checkWarnings(events) {
   const plenary = [];
   (events || []).forEach((ev, row) => {
     if (!ev || typeof ev !== "object") return;
-    if (ev.date === null || ev.date === undefined) warnings.push({ row, message: "Date is null" });
+    if (ev.date === null || ev.date === undefined) warnings.push({ row, message: "Data mancante" });
     if (ev.con_modificazioni && ev.activity !== "approvazione")
-      warnings.push({ row, message: "con_modificazioni is normally true only on approvazione" });
+      warnings.push({ row, message: "con_modificazioni di solito vale solo per approvazione" });
     for (const p of ev.persons || [])
       if (typeof p === "string" && TITLES_RE.test(p.trim()))
-        warnings.push({ row, message: `Person contains title prefix (remove title): '${p}'` });
+        warnings.push({ row, message: `Togli il titolo dal nome: '${p}'` });
     const key = canonical(ev);
-    if (seen.has(key)) warnings.push({ row, message: "Duplicate identical event" });
+    if (seen.has(key)) warnings.push({ row, message: "Evento identico a uno precedente" });
     seen.add(key);
     if (ev.chamber && ev.activity === "esame_aula") aula.add(ev.chamber);
     if (ev.chamber && ev.activity === "approvazione") {
@@ -220,13 +240,13 @@ export function checkWarnings(events) {
     }
   });
   for (const ch of [...aula].filter((c) => !approv.has(c)).sort())
-    warnings.push({ row: null, message: `esame_aula without approvazione in ${ch}` });
+    warnings.push({ row: null, message: `esame_aula senza approvazione (${ch})` });
   for (const [row, ch] of plenary)
-    if (!aula.has(ch)) warnings.push({ row, message: `Plenary approvazione without esame_aula in ${ch}` });
+    if (!aula.has(ch)) warnings.push({ row, message: `approvazione in aula senza esame_aula (${ch})` });
   return warnings;
 }
 
-// ---------- File di annotazione, note, export ----------
+// ---------- File di annotazione ed export ----------
 
 export const renumber = (events) => events.map((ev, i) => ({ ...ev, sequence_id: i + 1 }));
 
@@ -253,38 +273,6 @@ export function parseAnnotationJson(text, validIds) {
   return { annotations, work: parsed.format === WORK_FORMAT ? parsed : null };
 }
 
-/** ref_event "3" / "2-4" / "" → indici di riga 0-based (come adapters.parse_ref_event_rows). */
-export function parseRefEventRows(ref) {
-  const raw = (ref || "").trim();
-  const range = raw.match(/^(\d+)\s*-\s*(\d+)$/);
-  if (range) {
-    const [a, b] = [Number(range[1]), Number(range[2])];
-    return a >= 1 && a <= b ? Array.from({ length: b - a + 1 }, (_, i) => a - 1 + i) : [];
-  }
-  return /^\d+$/.test(raw) && Number(raw) >= 1 ? [Number(raw) - 1] : [];
-}
-
-/** CSV note/disaccordi (doc_id o law_id, ref_event, pred_event, attribute, verdict, note). */
-export function parseNotesCsv(text) {
-  const [header, ...body] = parseCsvRows(text);
-  const idCol = header?.includes("doc_id") ? "doc_id" : header?.includes("law_id") ? "law_id" : null;
-  if (!idCol) throw new Error('Il CSV note deve avere la colonna "doc_id" o "law_id"');
-  const notes = {};
-  for (const cells of body) {
-    const row = Object.fromEntries(header.map((h, i) => [h, (cells[i] ?? "").trim()]));
-    if (!row[idCol]) continue;
-    (notes[row[idCol]] ||= []).push({
-      ref_event: row.ref_event || "",
-      rows: parseRefEventRows(row.ref_event),
-      pred_event: row.pred_event || "",
-      attribute: row.attribute || "",
-      verdict: row.verdict || "",
-      note: row.note || "",
-    });
-  }
-  return notes;
-}
-
 /** Valida tutti i documenti nell'ordine del CSV. Ritorna {content, errors}. */
 export function buildExport(docIds, annotations) {
   const errors = [];
@@ -298,7 +286,7 @@ export function buildExport(docIds, annotations) {
   return errors.length ? { content: null, errors } : { content: formatAnnotationJson(casi), errors };
 }
 
-/** File di lavoro (bozza): JSON nativo con "casi" + metadati, frasi collegate, stato e note. */
+/** File di lavoro (bozza): JSON nativo con "casi" + metadati, frasi collegate e stato. */
 export function buildWorkFile(session, docIds) {
   const { annotations, ...meta } = session;
   const casi = docIds.filter((id) => annotations[id]?.length).map((id) => ({ case_id: id, eventi: renumber(annotations[id]) }));

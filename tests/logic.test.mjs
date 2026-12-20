@@ -3,8 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  loadTexts, segmentText, findDateSpans, validateEvents, checkWarnings,
-  parseAnnotationJson, parseNotesCsv, buildExport, buildWorkFile, formatAnnotationJson,
+  loadTexts, segmentText, findDateEntries, validateEvents, checkWarnings,
+  parseAnnotationJson, buildExport, buildWorkFile, formatAnnotationJson,
 } from "../docs/logic.js";
 
 const cases = JSON.parse(readFileSync(new URL("./fixtures/validation_cases.json", import.meta.url), "utf-8"));
@@ -35,18 +35,20 @@ test("chamber sections, including 'deputati: (atto ...)' and typos", () => {
   assert.deepEqual(segmentText("Senza intestazione").map((s) => s.chamber), [null]);
 });
 
-test("date mentions", () => {
-  const text = "Presentato il 10 gennaio 2000; esaminato il 3 e 4 Maggio 2000, il 1\u009b giugno.";
-  assert.deepEqual(findDateSpans(text).map(([s, e]) => text.slice(s, e)), ["10 gennaio 2000", "3 e 4 Maggio 2000", "1\u009b giugno"]);
+test("date mentions with inherited year", () => {
+  const text = "Presentato il 10 gennaio 2000; esaminato il 3 e 4 Maggio, il 1\u009b giugno 2001. Poi il 5 luglio.";
+  const entries = findDateEntries(text);
+  assert.deepEqual(entries.map((e) => text.slice(e.start, e.end)), ["10 gennaio 2000", "3 e 4 Maggio", "1\u009b giugno 2001", "5 luglio"]);
+  assert.deepEqual(entries.map((e) => e.dates), [["2000-01-10"], ["2001-05-03", "2001-05-04"], ["2001-06-01"], []]);
 });
 
 test("warnings", () => {
   const msgs = checkWarnings([ev({ date: null }), ev({ date: null }), ev({ persons: ["ON. ROSSI"] })]).map((w) => w.message);
-  assert.ok(msgs.includes("Date is null"));
-  assert.ok(msgs.includes("Duplicate identical event"));
-  assert.ok(msgs.some((m) => m.includes("title prefix")));
+  assert.ok(msgs.includes("Data mancante"));
+  assert.ok(msgs.includes("Evento identico a uno precedente"));
+  assert.ok(msgs.some((m) => m.includes("titolo")));
   const aula = checkWarnings([ev({ activity: "esame_aula" })]).map((w) => w.message);
-  assert.deepEqual(aula, ["esame_aula without approvazione in camera"]);
+  assert.deepEqual(aula, ["esame_aula senza approvazione (camera)"]);
 });
 
 test("export: blocks empty/invalid docs, renumbers, byte format like Python", () => {
@@ -61,7 +63,7 @@ test("export: blocks empty/invalid docs, renumbers, byte format like Python", ()
 });
 
 test("draft file round-trips and native files enable review", () => {
-  const session = { user: "A", mode: "annotate", blind: true, annotations: { L1: [ev()] }, spans: { L1: [{ sequence_id: 1, spans: [[0, 5]] }] }, status: {}, notes: {} };
+  const session = { user: "A", mode: "annotate", blind: true, annotations: { L1: [ev()] }, spans: { L1: [{ sequence_id: 1, spans: [[0, 5]] }] }, status: {} };
   const work = buildWorkFile(session, ["L1", "L2"]);
   const back = parseAnnotationJson(work, new Set(["L1", "L2"]));
   assert.ok(back.work);
@@ -71,10 +73,4 @@ test("draft file round-trips and native files enable review", () => {
   assert.equal(native.work, null);
   assert.throws(() => parseAnnotationJson('{"casi":[{"case_id":"X","eventi":[]}]}', new Set(["L1"])), /X/);
   assert.throws(() => parseAnnotationJson('{"law_id":1}\n', new Set()), /JSON|casi/);
-});
-
-test("notes CSV", () => {
-  const notes = parseNotesCsv("law_id,ref_event,pred_event,attribute,verdict,note\nL1,2-3,,date,wrong,Check\nL1,,,activity,missing,Manca\n");
-  assert.deepEqual(notes.L1.map((n) => n.rows), [[1, 2], []]);
-  assert.throws(() => parseNotesCsv("x,y\n1,2"), /doc_id/);
 });

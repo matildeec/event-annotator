@@ -1,7 +1,7 @@
 import json
 import pytest
 
-from annotator.adapters import load_annotations_text, load_notes_text, parse_ref_event_rows
+from annotator.adapters import load_annotations_text
 from annotator.models import validate_events
 
 
@@ -70,19 +70,3 @@ def test_adapter_preserves_missing_keys_for_schema_validation():
     assert "sede" not in data["LAW1"][0]
     errs = validate_events(data["LAW1"])
     assert any("sede" in msg for _, msg in errs)
-
-
-def test_notes_loader_and_row_ranges():
-    assert parse_ref_event_rows("") == []
-    assert parse_ref_event_rows("3") == [2]
-    assert parse_ref_event_rows("2-4") == [1, 2, 3]
-
-    csv_text = (
-        "law_id,ref_event,pred_event,attribute,verdict,note\n"
-        "LAW1,1,,date,wrong,Check date\n"
-        "LAW1,,,activity,missing,Missing approval\n"
-    )
-    notes = load_notes_text(csv_text)
-    assert len(notes["LAW1"]) == 2
-    assert notes["LAW1"][0]["rows"] == [0]
-    assert notes["LAW1"][1]["rows"] == []

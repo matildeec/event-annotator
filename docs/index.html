@@ -3,79 +3,59 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Event Annotator</title>
-  <link rel="stylesheet" href="style.css?v=3" />
+  <title>Italian Lawmaking Event Annotator</title>
+  <link rel="stylesheet" href="style.css?v=11" />
 </head>
 <body>
   <div id="app" v-cloak>
-    <!-- HOME: tutto resta nel browser, nessun file lascia il computer -->
-    <div class="launcher-wrap" v-if="launcherMode">
-      <div class="launcher-header">
-        <h1>Event Annotator</h1>
-        <p class="launcher-sub">I testi e le annotazioni restano in questo browser: nessun dato viene inviato in rete.</p>
-      </div>
+    <!-- HOME: si vede solo per scegliere come iniziare; il lavoro salvato nel browser si riapre da solo -->
+    <div class="home" v-if="launcherMode">
+      <div class="home-inner">
+        <header class="home-header">
+          <h1>Italian Lawmaking Event Annotator</h1>
+          <p>Annotazione degli eventi procedurali nei lavori preparatori delle leggi.</p>
+        </header>
 
-      <div class="launcher-grid">
-        <div class="launcher-card" v-if="savedSession">
-          <h2>Continua il lavoro</h2>
-          <div class="saved-item">
-            <div>
-              <strong>{{ savedSession.csv_name }}</strong>
-              <div class="saved-meta">
-                {{ savedSession.user }} · {{ savedSession.done }} / {{ savedSession.doc_count }} leggi completate
-                <span v-if="savedSession.mode === 'review'"> · revisione</span>
-              </div>
-              <div class="saved-meta" v-if="savedSession.updated_at">
-                Ultima modifica {{ new Date(savedSession.updated_at).toLocaleString('it-IT') }}
-              </div>
-              <div class="saved-meta saved-warn" v-if="savedSession.undownloaded">
-                Modifiche non ancora scaricate come bozza
-              </div>
-            </div>
-            <button class="btn-primary" @click="resumeStored">Continua</button>
-          </div>
-        </div>
+        <button class="home-back" v-if="savedSession" @click="resumeStored">
+          ← Torna al lavoro su {{ savedSession.csv_name }}
+        </button>
 
-        <div class="launcher-card">
-          <h2>{{ savedSession ? "Inizia o riprendi da file" : "Inizia" }}</h2>
+        <section class="home-card">
+          <div class="drop-grid">
+            <label class="drop" :class="{ filled: uploadForm.csv_text }">
+              <input type="file" accept=".csv,text/csv" @change="onFileSelected" aria-label="CSV delle leggi" />
+              <span class="drop-step">1 · obbligatorio</span>
+              <span class="drop-title">{{ uploadForm.csv_name || "CSV delle leggi" }}</span>
+              <span class="drop-hint">{{ uploadForm.csv_text ? "File pronto · clicca per cambiarlo" : "Il file ricevuto dal coordinatore" }}</span>
+            </label>
+            <label class="drop" :class="{ filled: uploadForm.json_kind }">
+              <input type="file" accept=".json" @change="onJsonSelected" aria-label="Bozza o file da rivedere (.json)" />
+              <span class="drop-step">2 · facoltativo</span>
+              <span class="drop-title">{{ uploadForm.json_name || "Bozza o file da rivedere" }}</span>
+              <span class="drop-hint" v-if="uploadForm.json_kind === 'work'">Bozza: riprendi da dove eri rimasto</span>
+              <span class="drop-hint" v-else-if="uploadForm.json_kind === 'review'">Annotazioni esistenti: modalità revisione</span>
+              <span class="drop-hint" v-else>.json · lascialo vuoto per annotare da zero</span>
+            </label>
+          </div>
+
           <div class="form-row">
-            <label>CSV delle leggi *</label>
-            <input type="file" accept=".csv,text/csv" @change="onFileSelected" />
+            <label for="user-id">ID annotatore</label>
+            <input id="user-id" type="text" v-model="uploadForm.user" placeholder="es. A" autocomplete="off" />
           </div>
-          <div class="form-row">
-            <label>Bozza o annotazioni da rivedere <span class="opt-hint">(opzionale, .json)</span></label>
-            <input type="file" accept=".json" @change="onJsonSelected" />
-            <span class="file-ok" v-if="uploadForm.json_kind === 'work'">✓ bozza di lavoro: riprendi da dove eri rimasto</span>
-            <span class="file-ok" v-if="uploadForm.json_kind === 'review'">✓ annotazioni esistenti: modalità revisione</span>
-          </div>
-          <div class="form-row" v-if="uploadForm.json_kind === 'review'">
-            <label>CSV note / disaccordi <span class="opt-hint">(opzionale)</span></label>
-            <input type="file" accept=".csv,text/csv" @change="onNotesFileSelected" />
-          </div>
-          <div class="form-row">
-            <label>ID annotatore *</label>
-            <input type="text" v-model="uploadForm.user" placeholder="es. A" />
-          </div>
-          <details class="advanced-cols">
-            <summary>Nomi colonne CSV (default: case_id, lavori_preparatori)</summary>
-            <div class="form-row two-col">
-              <div>
-                <label>Colonna ID</label>
-                <input type="text" v-model="uploadForm.id_column" />
-              </div>
-              <div>
-                <label>Colonna testo</label>
-                <input type="text" v-model="uploadForm.text_column" />
-              </div>
-            </div>
-          </details>
-          <div class="banner banner-err" v-if="uploadError">{{ uploadError }}</div>
+
+          <div class="banner banner-err home-err" v-if="uploadError">{{ uploadError }}</div>
           <button
-            :class="savedSession ? 'btn-secondary' : 'btn-primary'"
+            class="btn-primary btn-lg btn-block"
             @click="submitUpload"
             :disabled="!uploadForm.csv_text || !uploadForm.user.trim() || uploading"
-          >{{ uploading ? "Caricamento..." : "Inizia" }}</button>
-        </div>
+          >{{ uploading ? "Caricamento..." : { work: "Continua la bozza", review: "Inizia la revisione" }[uploadForm.json_kind] || "Inizia ad annotare" }}</button>
+        </section>
+
+        <ul class="home-notes">
+          <li>I testi e le annotazioni restano in questo browser: nulla viene inviato in rete.</li>
+          <li>Il lavoro si salva da solo e si riapre quando torni su questa pagina. A fine sessione scarica la <strong>Bozza</strong> per riprendere su un altro computer.</li>
+          <li>Quando hai finito, <strong>Esporta</strong> il file finale e invialo al coordinatore.</li>
+        </ul>
       </div>
     </div>
 
@@ -86,11 +66,11 @@
         <!-- Row 1: Fixed navigation bar -->
         <div class="topbar-nav">
           <div class="nav-left">
-            <button class="btn-ghost" @click="backToLauncher" title="Torna alla pagina iniziale">
-              ← Home
+            <button class="btn-ghost" @click="backToLauncher" title="Apri un altro file (questo lavoro resta salvato)">
+              ← Cambia file
             </button>
-            <span class="proj-badge">{{ project.name }} · {{ project.user }}</span>
-            <span class="badge badge-warn" v-if="!project.blind">NOT BLIND</span>
+            <span class="proj-badge" :title="project.name">{{ project.name }} · {{ project.user }}</span>
+            <span class="badge badge-warn" v-if="!project.blind" title="Si parte da annotazioni esistenti">revisione</span>
           </div>
 
           <div class="nav-center">
@@ -104,21 +84,22 @@
           </div>
 
           <div class="nav-right">
-            <span class="pill pill-err" v-if="validation.errors.length">E: {{ validation.errors.length }}</span>
-            <span class="pill pill-warn" v-if="validation.warnings.length">W: {{ validation.warnings.length }}</span>
-            <span class="save-state" :class="saveState" title="Salvataggio automatico nel browser">
-              {{ saveState === 'error' ? 'spazio esaurito: scarica la bozza' : saveState }}
+            <button class="pill pill-err" v-if="docsWithErrorsCount" @click="nextErrorDoc" title="Vai alla prossima legge con errori">
+              {{ docsWithErrorsCount }} {{ docsWithErrorsCount === 1 ? 'legge' : 'leggi' }} con errori →
+            </button>
+            <span class="pill pill-warn" v-if="validation.warnings.length">
+              {{ validation.warnings.length }} {{ validation.warnings.length === 1 ? 'avviso' : 'avvisi' }}
             </span>
+            <span class="save-state error" v-if="saveState === 'error'">Spazio esaurito: scarica la bozza</span>
+            <span class="nav-sep"></span>
+            <button class="btn-ghost" @click="showGuidelines = true" title="Linee guida e codebook (G)">Linee guida</button>
+            <button class="btn-ghost btn-icon" @click="showHelp = true" title="Scorciatoie da tastiera (?)">?</button>
             <button class="btn-ghost" @click="downloadDraft" title="Scarica il file di lavoro per riprendere più tardi o su un altro computer">
               Bozza<span class="dirty-dot" v-if="dirtySinceDownload" title="Modifiche non ancora scaricate"></span>
             </button>
-            <button class="btn-export" @click="exportJson" title="Valida e scarica il file JSON annotato">
-              Export JSON
+            <button class="btn-primary btn-nav-primary" @click="exportJson" title="Valida tutte le leggi e scarica il file finale">
+              Esporta
             </button>
-            <button class="btn-guidelines" @click="showGuidelines = true" title="Apri linee guida e codebook (G)">
-              Guidelines
-            </button>
-            <button class="btn-ghost" @click="showHelp = true" title="Shortcuts e percorso file (?)">?</button>
           </div>
         </div>
 
@@ -126,34 +107,19 @@
         <div class="topbar-doc">
           <div class="doc-info">
             <strong class="doc-id">{{ currentDoc.case_id }}</strong>
-            <span class="leg-badge" v-if="docMeta.legislature" title="Legislatura">
-              Leg. {{ docMeta.legislature }}
-            </span>
             <span class="meta meta-law" v-if="docMeta.lawNumber">{{ docMeta.lawNumber }}</span>
-            <span
-              class="meta"
-              v-if="docMeta.guDate"
-              title="Data di pubblicazione in Gazzetta Ufficiale (non è un evento da annotare)"
-            >
-              <span class="meta-k">G.U.</span> {{ docMeta.guDate }}
-            </span>
+            <span class="meta" v-if="docMeta.legislature" title="Legislatura">Leg. {{ docMeta.legislature }}</span>
+            <span class="meta" v-if="docMeta.guDate" title="Data di pubblicazione in Gazzetta Ufficiale (non è un evento da annotare)">G.U. {{ docMeta.guDate }}</span>
             <span class="meta" v-if="docMeta.articles">{{ docMeta.articles }} art.</span>
-            <span class="meta" v-for="(val, key) in docMeta.extra" :key="key" :title="key + ': ' + val">
-              <span class="meta-k">{{ key }}:</span> {{ val }}
-            </span>
+            <span class="meta" v-for="(val, key) in docMeta.extra" :key="key" :title="key">{{ key }}: {{ val }}</span>
           </div>
 
           <div class="doc-controls">
             <select class="status-select" :class="'st-' + status.status" v-model="status.status" @change="scheduleSave()">
-              <option value="todo">todo</option>
-              <option value="in_progress">in_progress</option>
-              <option value="done" :disabled="validation.errors.length > 0">done</option>
+              <option value="todo">Da fare</option>
+              <option value="in_progress">In corso</option>
+              <option value="done" :disabled="validation.errors.length > 0">Fatta</option>
             </select>
-            <label class="checkbox-inline">
-              <input type="checkbox" v-model="status.uncertain" @change="scheduleSave()" />
-              uncertain
-            </label>
-            <input class="doc-note" type="text" v-model="status.note" @input="scheduleSave()" placeholder="Nota documento..." />
           </div>
         </div>
       </header>
@@ -162,9 +128,6 @@
       <main class="workspace">
         <!-- Left: text -->
         <section class="panel text-panel">
-          <div class="panel-bar">
-            <span>Seleziona una frase e premi <strong>1–8</strong> per creare un evento</span>
-          </div>
           <div class="text-scroll">
             <div class="law-desc-card" v-if="docMeta.description">
               <span class="law-desc-label">Oggetto della legge</span>
@@ -183,7 +146,8 @@
                   'span-active': chunk.isActive,
                   'date-mention': chunk.isDate
                 }"
-                @click="chunk.rowIdx !== null && selectRow(chunk.rowIdx)"
+                :title="chunk.isDate && chunk.dates.length ? 'Clic: usa questa data nell\'evento selezionato' : null"
+                @click="chunk.rowIdx !== null ? selectRow(chunk.rowIdx) : chunk.isDate && applyTextDate(chunk.dates)"
               >{{ displayText(chunk.text) }}</span></div>
             </div>
           </div>
@@ -203,43 +167,10 @@
                 :title="`Tasto ${idx + 1}: aggiungi ${act}`"
               ><kbd>{{ idx + 1 }}</kbd> {{ act }}</button>
             </div>
-            <div class="history-buttons">
-              <button @click="undo" :disabled="!canUndo" title="Ctrl/Cmd+Z">Undo</button>
-              <button @click="redo" :disabled="!canRedo" title="Shift+Ctrl/Cmd+Z">Redo</button>
-            </div>
           </div>
 
-          <!-- Review / error quick filters -->
-          <div class="filter-bar" v-if="project.mode === 'review' || docsWithErrorsCount > 0 || docsWithNotesCount > 0">
-            <button
-              class="filter-pill"
-              :class="{ active: docFilter === 'all' }"
-              @click="setDocFilter('all')"
-            >Tutte le leggi ({{ project.documents.length }})</button>
-            <button
-              class="filter-pill filter-err"
-              v-if="docsWithErrorsCount > 0 || docFilter === 'errors'"
-              :class="{ active: docFilter === 'errors' }"
-              @click="setDocFilter('errors')"
-            >Solo leggi con errori ({{ docsWithErrorsCount }})</button>
-            <button
-              class="filter-pill filter-note"
-              v-if="docsWithNotesCount > 0 || docFilter === 'notes'"
-              :class="{ active: docFilter === 'notes' }"
-              @click="setDocFilter('notes')"
-            >Solo leggi con note ({{ docsWithNotesCount }})</button>
-            <label class="checkbox-inline filter-rows-toggle">
-              <input type="checkbox" v-model="onlyFlaggedRows" />
-              Solo righe con errori/note
-            </label>
-          </div>
-
-          <!-- Document-level errors, warnings & missing-event notes -->
+          <!-- Document-level errors & warnings -->
           <div class="banner banner-err" v-for="(e, i) in docErrors" :key="'de'+i">{{ e.message }}</div>
-          <div class="banner banner-note" v-for="(n, i) in docNotes" :key="'dn'+i">
-            <strong>Nota documento<span v-if="n.attribute"> [{{ n.attribute }}]</span><span v-if="n.verdict"> ({{ n.verdict }})</span>:</strong>
-            {{ n.note || '(nessun testo)' }}
-          </div>
           <div class="banner banner-warn" v-for="(w, i) in docWarnings" :key="'dw'+i">{{ w.message }}</div>
 
           <div class="events-scroll">
@@ -250,7 +181,6 @@
             <div
               v-for="(ev, idx) in events"
               :key="idx"
-              v-show="!onlyFlaggedRows || rowErrors(idx).length > 0 || rowNotes(idx).length > 0"
               :data-row="idx"
               class="event-card"
               :class="[
@@ -290,7 +220,7 @@
                   </select>
                 </div>
 
-                <div class="row-tools">
+                <div class="row-tools" v-if="selectedRow === idx">
                   <button
                     class="btn-link-text"
                     :class="{ linked: spansByRow[idx] && spansByRow[idx].length > 0 }"
@@ -303,7 +233,7 @@
                     @click.stop="clearRowSpans(idx)"
                     title="Rimuovi evidenziazione nel testo"
                   >Scollega</button>
-                  <button @click.stop="duplicateRow(idx)" title="Duplica riga (Ctrl/Cmd+D)">Dup</button>
+                  <button @click.stop="duplicateRow(idx)" title="Duplica evento (Ctrl/Cmd+D)">Duplica</button>
                   <button class="btn-del" @click.stop="deleteRow(idx)" title="Elimina (Del)">×</button>
                 </div>
               </div>
@@ -333,11 +263,11 @@
                     type="number"
                     class="date-year"
                     min="1948"
-                    max="2027"
+                    :max="new Date().getFullYear()"
                     placeholder="AAAA"
                     v-model="datePartsByRow[idx].y"
                     @input="onDatePartChange(idx)"
-                    title="Anno (1948–2027)"
+                    :title="`Anno (1948–${new Date().getFullYear()})`"
                   />
                   <button
                     class="date-clear"
@@ -385,7 +315,7 @@
                       <input
                         class="chip-input upper-input"
                         type="text"
-                        placeholder="+ organo (Invio)"
+                        placeholder="+ altro organo" title="Invio per aggiungere"
                         :value="openOrganRow === idx ? organQuery : ''"
                         @focus="openOrganMenu(idx, $event.target.value)"
                         @input="organQuery = $event.target.value"
@@ -418,7 +348,7 @@
                     <input
                       class="chip-input upper-input"
                       type="text"
-                      placeholder="+ nome e cognome (Invio)"
+                      placeholder="+ nome e cognome" title="Invio o virgola per aggiungere"
                       @keydown.enter.prevent="addChip(ev, 'persons', $event, true)"
                       @blur="addChip(ev, 'persons', $event, true)"
                     />
@@ -451,11 +381,7 @@
                 </div>
               </div>
 
-              <!-- Row notes, errors & warnings -->
-              <div class="row-issue note" v-for="(n, ni) in rowNotes(idx)" :key="'n'+ni">
-                <strong>Nota<span v-if="n.attribute"> [{{ n.attribute }}]</span><span v-if="n.verdict"> ({{ n.verdict }})</span>:</strong>
-                {{ n.note || '(nessun testo)' }}
-              </div>
+              <!-- Row errors & warnings -->
               <div class="row-issue err" v-for="(e, ei) in rowErrors(idx)" :key="'e'+ei">{{ e.message }}</div>
               <div class="row-issue fix-bar" v-if="hasMissingKeys(ev)">
                 <button class="btn-fix-keys" @click.stop="repairMissingKeys(idx)">Ripara chiavi mancanti</button>
@@ -471,7 +397,7 @@
     <div class="modal-backdrop" v-if="exportErrorsModal.length" @click.self="exportErrorsModal = []">
       <div class="modal">
         <div class="modal-head">
-          <h3>Export bloccato: {{ exportErrorsModal.length }} errori di validazione</h3>
+          <h3>Export bloccato: {{ exportErrorsModal.length }} {{ exportErrorsModal.length === 1 ? "errore" : "errori" }}</h3>
           <button @click="exportErrorsModal = []">Chiudi</button>
         </div>
         <p class="modal-note">
@@ -502,7 +428,7 @@
     <div class="modal-backdrop" v-if="showGuidelines" @click.self="showGuidelines = false">
       <div class="modal modal-wide">
         <div class="modal-head">
-          <h3>Guidelines &amp; Codebook</h3>
+          <h3>Linee guida e codebook</h3>
           <button class="btn-secondary" @click="showGuidelines = false">Chiudi</button>
         </div>
         <div class="guidelines-md" v-if="guidelines" v-html="guidelinesHtml"></div>
@@ -514,7 +440,7 @@
     <div class="modal-backdrop" v-if="showHelp" @click.self="showHelp = false">
       <div class="modal">
         <div class="modal-head">
-          <h3>Shortcuts &amp; salvataggio</h3>
+          <h3>Scorciatoie e salvataggio</h3>
           <button @click="showHelp = false">Chiudi</button>
         </div>
         <p class="save-path">
@@ -525,17 +451,18 @@
           <li><kbd>1–8</kbd> Crea evento dalla selezione corrente</li>
           <li><kbd>L</kbd> Collega la frase selezionata all'evento scelto</li>
           <li><kbd>J</kbd> / <kbd>K</kbd> Riga successiva / precedente</li>
-          <li><kbd>Alt+↑</kbd> / <kbd>Alt+↓</kbd> Sposta riga</li>
+          <li>Trascina una scheda da <strong>⋮⋮</strong> per spostare l'evento</li>
           <li><kbd>Ctrl/Cmd+D</kbd> Duplica riga (focus immediato sul giorno)</li>
-          <li><kbd>Ctrl/Cmd+Z</kbd> / <kbd>Shift+Ctrl/Cmd+Z</kbd> Undo / Redo</li>
+          <li><kbd>Ctrl/Cmd+Z</kbd> / <kbd>Shift+Ctrl/Cmd+Z</kbd> Annulla / Ripeti</li>
+          <li>Clic su una data evidenziata: la inserisce nell'evento selezionato</li>
           <li><kbd>Ctrl/Cmd+←</kbd> / <kbd>→</kbd> Documento precedente / successivo</li>
-          <li><kbd>G</kbd> Apri / chiudi Guidelines &amp; Codebook</li>
+          <li><kbd>G</kbd> Apri / chiudi le linee guida</li>
           <li><kbd>?</kbd> Apri / chiudi questa finestra</li>
         </ul>
       </div>
     </div>
   </div>
 
-  <script type="module" src="app.js?v=3"></script>
+  <script type="module" src="app.js?v=11"></script>
 </body>
 </html>

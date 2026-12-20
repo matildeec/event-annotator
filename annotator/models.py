@@ -31,7 +31,6 @@ Sede = Literal["referente", "legislativa", "deliberante", "redigente", "consulti
 Chamber = Literal["camera", "senato"]
 
 MIN_DATE = dt_date(1948, 1, 1)
-MAX_DATE = dt_date(2027, 12, 31)
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -57,8 +56,8 @@ class Event(BaseModel):
         if not ISO_DATE_RE.match(v):
             raise ValueError("date must be YYYY-MM-DD")
         parsed = dt_date.fromisoformat(v)  # rifiuta es. 2020-02-30
-        if not (MIN_DATE <= parsed <= MAX_DATE):
-            raise ValueError(f"date must be between {MIN_DATE} and {MAX_DATE}")
+        if not (MIN_DATE <= parsed <= dt_date.today()):
+            raise ValueError(f"date must be between {MIN_DATE} and today")
         return v
 
     @field_validator("commissions")

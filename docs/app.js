@@ -1,9 +1,9 @@
 import { createApp, ref, computed, nextTick, onMounted, onUnmounted } from "./vendor/vue.esm-browser.prod.js";
 import {
   ACTIVITIES, SEDI, CHAMBERS, WORK_FORMAT,
-  loadTexts, segmentText, findDateSpans, validateEvents, checkWarnings,
-  renumber, parseAnnotationJson, parseNotesCsv, buildExport, buildWorkFile, sha256Hex,
-} from "./logic.js";
+  loadTexts, segmentText, findDateEntries, validateEvents, checkWarnings,
+  renumber, parseAnnotationJson, buildExport, buildWorkFile, sha256Hex,
+} from "./logic.js?v=11";
 
 const LOCKED_NULL_SEDE = new Set(["presentazione", "esame_aula", "relazione"]);
 const MAX_HISTORY = 50;
@@ -81,8 +81,26 @@ function renderMarkdown(md) {
     if (inOl) { out.push("</ol>"); inOl = false; }
   };
 
+  let inTable = false;
+  const closeTable = () => {
+    if (inTable) { out.push("</tbody></table>"); inTable = false; }
+  };
+  const cells = (line) => line.replace(/^\||\|$/g, "").split("|").map((c) => inlineMd(c.trim()));
+
   for (const raw of lines) {
     const line = raw.trim();
+    if (line.startsWith("|")) {
+      closeLists();
+      if (/^\|[\s|:-]+\|$/.test(line)) continue; // riga separatrice della tabella
+      if (!inTable) {
+        out.push(`<table><thead><tr>${cells(line).map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>`);
+        inTable = true;
+      } else {
+        out.push(`<tr>${cells(line).map((c) => `<td>${c}</td>`).join("")}</tr>`);
+      }
+      continue;
+    }
+    closeTable();
     if (!line) {
       closeLists();
       continue;
@@ -116,6 +134,7 @@ function renderMarkdown(md) {
     }
   }
   closeLists();
+  closeTable();
   return out.join("\n");
 }
 
@@ -157,10 +176,6 @@ createApp({
       json_name: "",
       json_text: "",
       json_kind: "", // "work" (bozza) | "review" (annotazioni da rivedere)
-      notes_name: "",
-      notes_text: "",
-      id_column: "case_id",
-      text_column: "lavori_preparatori",
     });
     const uploadError = ref("");
     const uploading = ref(false);
@@ -179,11 +194,8 @@ createApp({
     const events = ref([]);
     const spansByRow = ref([]); // parallelo a events: [[start, end], ...] per riga
     const datePartsByRow = ref([]); // parallelo a events: { d, m, y } per selettore data
-    const status = ref({ status: "todo", uncertain: false, note: "" });
-    const notes = ref([]);
+    const status = ref({ status: "todo" });
     const validation = ref({ errors: [], warnings: [] });
-    const docFilter = ref("all"); // 'all' | 'errors' | 'notes'
-    const onlyFlaggedRows = ref(false);
 
     const selectedRow = ref(null);
     const hoveredRow = ref(null);
@@ -201,28 +213,10 @@ createApp({
     const redoStack = ref([]);
     let saveTimer = null;
 
-    const canUndo = computed(() => undoStack.value.length > 0);
-    const canRedo = computed(() => redoStack.value.length > 0);
     const docErrors = computed(() => validation.value.errors.filter((e) => e.row === null));
     const docWarnings = computed(() => validation.value.warnings.filter((w) => w.row === null));
-    const docNotes = computed(() => notes.value.filter((n) => !n.rows || n.rows.length === 0));
     const docsWithErrorsCount = computed(() => (project.value?.documents || []).filter((d) => d.error_count > 0).length);
-    const docsWithNotesCount = computed(() => (project.value?.documents || []).filter((d) => d.note_count > 0).length);
-    const filteredDocuments = computed(() => {
-      const docs = project.value?.documents || [];
-      const list = docs
-        .map((doc, origIdx) => ({ doc, origIdx }))
-        .filter(({ doc }) => {
-          if (docFilter.value === "errors") return doc.error_count > 0;
-          if (docFilter.value === "notes") return doc.note_count > 0;
-          return true;
-        });
-      // Mantieni sempre selezionabile il documento corrente nel dropdown
-      if (docs[currentIndex.value] && !list.some((x) => x.origIdx === currentIndex.value)) {
-        list.unshift({ doc: docs[currentIndex.value], origIdx: currentIndex.value });
-      }
-      return list;
-    });
+    const filteredDocuments = computed(() => (project.value?.documents || []).map((doc, origIdx) => ({ doc, origIdx })));
     const currentFilterPos = computed(() => filteredDocuments.value.findIndex((x) => x.origIdx === currentIndex.value));
     const canPrevDoc = computed(() => currentFilterPos.value > 0);
     const canNextDoc = computed(() => currentFilterPos.value >= 0 && currentFilterPos.value < filteredDocuments.value.length - 1);
@@ -253,12 +247,13 @@ createApp({
       return UNNUMBERED_BODIES.filter((b) => b.includes(q));
     });
 
+    const STATUS_LABELS = { todo: "da fare", in_progress: "in corso", done: "fatta" };
+
     function docOptionLabel(item) {
       const { doc, origIdx } = item;
       const total = project.value?.documents?.length || 0;
-      let label = `${origIdx + 1} / ${total} — ${doc.case_id} (${doc.status})`;
-      if (doc.error_count) label += ` [${doc.error_count} err]`;
-      if (doc.note_count) label += ` [${doc.note_count} note]`;
+      let label = `${origIdx + 1} / ${total} — ${doc.case_id} · ${STATUS_LABELS[doc.status] || doc.status}`;
+      if (doc.error_count) label += ` · ${doc.error_count} err.`;
       return label;
     }
 
@@ -267,9 +262,6 @@ createApp({
     }
     function rowWarnings(idx) {
       return validation.value.warnings.filter((w) => w.row === idx);
-    }
-    function rowNotes(idx) {
-      return notes.value.filter((n) => Array.isArray(n.rows) && n.rows.includes(idx));
     }
     function hasMissingKeys(ev) {
       return Object.keys(REQUIRED_EVENT_DEFAULTS).some((k) => !(k in ev));
@@ -287,16 +279,11 @@ createApp({
       datePartsByRow.value[idx] = parseDateParts(fixed.date);
       scheduleSave();
     }
-    function setDocFilter(mode) {
-      docFilter.value = mode;
-      const list = filteredDocuments.value;
-      if (list.length > 0 && !list.some((x) => x.origIdx === currentIndex.value)) {
-        openDoc(list[0].origIdx);
-      } else if (mode !== "all") {
-        const match = (project.value?.documents || []).findIndex((d) =>
-          mode === "errors" ? d.error_count > 0 : d.note_count > 0
-        );
-        if (match >= 0 && match !== currentIndex.value) openDoc(match);
+    function nextErrorDoc() {
+      const docs = project.value?.documents || [];
+      for (let k = 1; k <= docs.length; k++) {
+        const i = (currentIndex.value + k) % docs.length;
+        if (docs[i].error_count > 0) return openDoc(i);
       }
     }
 
@@ -341,18 +328,7 @@ createApp({
     // --- Home actions ---
     function loadLauncher() {
       const stored = readStored();
-      const s = stored?.session;
-      savedSession.value = s
-        ? {
-            csv_name: s.csv_name,
-            user: s.user,
-            mode: s.mode,
-            doc_count: s.doc_count,
-            done: Object.values(s.status || {}).filter((x) => x.status === "done").length,
-            updated_at: s.updated_at,
-            undownloaded: hasUndownloadedWork(stored),
-          }
-        : null;
+      savedSession.value = stored?.session ? { csv_name: stored.session.csv_name } : null;
       project.value = null;
       currentDoc.value = null;
       launcherMode.value = true;
@@ -385,12 +361,6 @@ createApp({
       }
     }
 
-    async function onNotesFileSelected(domEvent) {
-      const f = await readFile(domEvent);
-      uploadForm.value.notes_name = f.name;
-      uploadForm.value.notes_text = f.text;
-    }
-
     async function submitUpload() {
       uploadError.value = "";
       const form = uploadForm.value;
@@ -407,21 +377,18 @@ createApp({
 
       uploading.value = true;
       try {
-        const parsedDocs = loadTexts(form.csv_text, form.id_column.trim(), form.text_column.trim());
+        const parsedDocs = loadTexts(form.csv_text);
         if (!parsedDocs.length) throw new Error("Il CSV non contiene documenti.");
         const s = {
           user,
           csv_name: form.csv_name,
           csv_sha256: await sha256Hex(form.csv_text),
-          id_column: form.id_column.trim(),
-          text_column: form.text_column.trim(),
           doc_count: parsedDocs.length,
           mode: "annotate",
           blind: true,
           annotations: {},
           spans: {},
           status: {},
-          notes: {},
           last_index: 0,
           updated_at: new Date().toISOString(),
           downloaded_at: null,
@@ -439,7 +406,6 @@ createApp({
               blind: work.blind ?? true,
               spans: work.spans || {},
               status: work.status || {},
-              notes: work.notes || {},
               last_index: work.last_index || 0,
               downloaded_at: work.saved_at || null,
             });
@@ -448,7 +414,6 @@ createApp({
             s.blind = false;
           }
         }
-        if (form.notes_text) s.notes = parseNotesCsv(form.notes_text);
 
         docs = parsedDocs;
         session = s;
@@ -467,7 +432,7 @@ createApp({
       uploadError.value = "";
       const stored = readStored();
       try {
-        docs = loadTexts(stored.csv_text, stored.session.id_column, stored.session.text_column);
+        docs = loadTexts(stored.csv_text);
         session = stored.session;
         csvText = stored.csv_text;
         dirtySinceDownload.value = hasUndownloadedWork(stored);
@@ -493,9 +458,7 @@ createApp({
           case_id: d.case_id,
           metadata: d.metadata,
           status: session.status[d.case_id]?.status || "todo",
-          uncertain: Boolean(session.status[d.case_id]?.uncertain),
           error_count: docErrorCount(d.case_id),
-          note_count: (session.notes[d.case_id] || []).length,
         })),
       };
       launcherMode.value = false;
@@ -505,7 +468,7 @@ createApp({
 
     function backToLauncher() {
       if (saveTimer) saveNow();
-      uploadForm.value = { ...uploadForm.value, csv_name: "", csv_text: "", json_name: "", json_text: "", json_kind: "", notes_name: "", notes_text: "" };
+      uploadForm.value = { ...uploadForm.value, csv_name: "", csv_text: "", json_name: "", json_text: "", json_kind: "" };
       uploadError.value = "";
       loadLauncher();
     }
@@ -605,8 +568,6 @@ createApp({
       const now = new Date().toISOString();
       session.status[id] = {
         status: status.value.status,
-        uncertain: Boolean(status.value.uncertain),
-        note: String(status.value.note || ""),
         started_at: prev.started_at || now,
         updated_at: now,
       };
@@ -630,7 +591,7 @@ createApp({
         text: doc.text,
         metadata: doc.metadata,
         sections: segmentText(doc.text),
-        date_spans: findDateSpans(doc.text),
+        date_entries: findDateEntries(doc.text),
       };
       events.value = JSON.parse(JSON.stringify(session.annotations[id] || []));
       const loadedSpans = session.spans[id] || [];
@@ -640,8 +601,7 @@ createApp({
       });
       datePartsByRow.value = events.value.map((ev) => parseDateParts(ev.date));
       const st = session.status[id] || {};
-      status.value = { status: st.status || "todo", uncertain: Boolean(st.uncertain), note: st.note || "" };
-      notes.value = session.notes[id] || [];
+      status.value = { status: st.status || "todo" };
       validation.value = {
         errors: events.value.length || session.mode === "review" ? validateEvents(events.value) : [],
         warnings: checkWarnings(events.value),
@@ -700,7 +660,9 @@ createApp({
         });
       });
 
-      const dateSpans = (currentDoc.value?.date_spans || []).filter(([ds, de]) => de > secStart && ds < secEnd);
+      const dateSpans = (currentDoc.value?.date_entries || [])
+        .filter(({ start, end }) => end > secStart && start < secEnd)
+        .map(({ start, end, dates }) => [start, end, dates]);
 
       const pts = new Set([0, len]);
       linked.forEach(({ s, e }) => {
@@ -723,12 +685,13 @@ createApp({
         const covering = linked.filter(({ s, e }) => s <= absA && e >= absB).map((x) => x.rowIdx);
         const isLinked = covering.length > 0;
         const isActive = activeRow !== null && covering.includes(activeRow);
-        const isDate = !isLinked && dateSpans.some(([s, e]) => s <= absA && e >= absB);
+        const dateEntry = isLinked ? null : dateSpans.find(([s, e]) => s <= absA && e >= absB);
         chunks.push({
           text: sec.text.slice(a, b),
           isLinked,
           isActive,
-          isDate,
+          isDate: Boolean(dateEntry),
+          dates: dateEntry ? dateEntry[2] : [],
           rowIdx: isActive ? activeRow : isLinked ? covering[0] : null,
         });
       }
@@ -775,6 +738,20 @@ createApp({
         events.value[idx].date = `${yStr}-${parts.m}-${parts.d}`;
         scheduleSave();
       }
+    }
+
+    // Clic su una data evidenziata: la scrive nell'evento selezionato (scelta esplicita dell'annotatore).
+    // Con più giorni ("3 e 4 maggio") usa il primo non ancora presente negli eventi.
+    function applyTextDate(dates) {
+      const idx = selectedRow.value;
+      if (idx === null || !dates.length || window.getSelection()?.toString()) return;
+      const used = new Set(events.value.map((e) => e.date));
+      const iso = dates.find((d) => !used.has(d)) || dates[0];
+      if (events.value[idx].date === iso) return;
+      pushUndo();
+      events.value[idx].date = iso;
+      datePartsByRow.value[idx] = parseDateParts(iso);
+      scheduleSave();
     }
 
     function clearDate(idx) {
@@ -947,20 +924,6 @@ createApp({
       scheduleSave();
     }
 
-    function moveRow(idx, delta) {
-      const target = idx + delta;
-      if (target < 0 || target >= events.value.length) return;
-      pushUndo();
-      [events.value[idx], events.value[target]] = [events.value[target], events.value[idx]];
-      [spansByRow.value[idx], spansByRow.value[target]] = [spansByRow.value[target], spansByRow.value[idx]];
-      [datePartsByRow.value[idx], datePartsByRow.value[target]] = [
-        datePartsByRow.value[target],
-        datePartsByRow.value[idx],
-      ];
-      selectedRow.value = target;
-      scheduleSave();
-    }
-
     function duplicateRow(idx) {
       pushUndo();
       const copyEv = JSON.parse(JSON.stringify(events.value[idx]));
@@ -1016,16 +979,6 @@ createApp({
         duplicateRow(selectedRow.value);
         return;
       }
-      if (e.altKey && e.key === "ArrowUp" && selectedRow.value !== null) {
-        e.preventDefault();
-        moveRow(selectedRow.value, -1);
-        return;
-      }
-      if (e.altKey && e.key === "ArrowDown" && selectedRow.value !== null) {
-        e.preventDefault();
-        moveRow(selectedRow.value, 1);
-        return;
-      }
       if (inInput) return;
 
       if (e.key === "?") {
@@ -1064,11 +1017,12 @@ createApp({
     }
 
     onMounted(() => {
-      fetch("guidelines.md")
+      fetch("guidelines.md", { cache: "no-cache" })
         .then((r) => (r.ok ? r.text() : ""))
         .then((t) => (guidelines.value = t))
         .catch(() => {});
       loadLauncher();
+      if (savedSession.value) resumeStored(); // la home serve solo per iniziare: il lavoro salvato si riapre da solo
       window.addEventListener("keydown", onKeyDown);
       window.addEventListener("beforeunload", onBeforeUnload);
     });
@@ -1082,20 +1036,20 @@ createApp({
       openOrganRow, organQuery, filteredBodies,
       openOrganMenu, pickOrganBody, commitOrganInput, onOrganBlur,
       launcherMode, savedSession, guidelines, uploadForm, uploadError, uploading, dirtySinceDownload,
-      onFileSelected, onJsonSelected, onNotesFileSelected, submitUpload, resumeStored, backToLauncher,
+      onFileSelected, onJsonSelected, submitUpload, resumeStored, backToLauncher,
       exportJson, downloadDraft, exportErrorsModal, jumpToDocId,
-      project, currentIndex, currentDoc, events, spansByRow, datePartsByRow, status, notes, validation,
-      docFilter, onlyFlaggedRows, filteredDocuments, docsWithErrorsCount, docsWithNotesCount, canPrevDoc, canNextDoc,
+      project, currentIndex, currentDoc, events, spansByRow, datePartsByRow, status, validation,
+      filteredDocuments, docsWithErrorsCount, canPrevDoc, canNextDoc,
       selectedRow, hoveredRow, dragArmedRow, dragFromRow, dragOverRow, saveState, showHelp, showGuidelines,
-      canUndo, canRedo, docErrors, docWarnings, docNotes, docMeta, docOptionLabel,
-      rowErrors, rowWarnings, rowNotes, hasMissingKeys, repairMissingKeys, setDocFilter, showField, sectionChunks,
+      docErrors, docWarnings, docMeta, docOptionLabel,
+      rowErrors, rowWarnings, hasMissingKeys, repairMissingKeys, nextErrorDoc, showField, sectionChunks,
       openDoc, prevDoc, nextDoc, scheduleSave,
       selectRow, createEventFromActivity, linkSelectionToRow, clearRowSpans,
       onDragStart, onDragOver, onDragLeave, onDrop, onDragEnd,
-      daysForRow, onDatePartChange, clearDate,
+      daysForRow, onDatePartChange, clearDate, applyTextDate,
       onEdit, onActivityChange, onSedeChange,
       toggleCommission, addChip, removeChip,
-      moveRow, duplicateRow, deleteRow, undo, redo,
+      duplicateRow, deleteRow, undo, redo,
     };
   },
 }).mount("#app");
