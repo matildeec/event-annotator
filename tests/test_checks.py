@@ -1,4 +1,4 @@
-from annotator.checks import check_warnings, find_date_spans
+from annotator.checks import check_warnings
 
 
 def _ev(**overrides) -> dict:
@@ -60,17 +60,12 @@ def test_warns_on_title_prefix_in_persons():
     assert any("title prefix" in msg for _, msg in warnings)
 
 
-def test_duplicate_null_date_and_uncovered_dates():
-    text = "Presentato il 10 gennaio 2000. Esaminato il 15 febbraio 2000."
-    assert len(find_date_spans(text)) == 2
-
+def test_duplicate_and_null_date():
     events = [
         _ev(activity="presentazione", date=None),
         _ev(activity="presentazione", date=None),
     ]
-    spans = [{"sequence_id": 1, "spans": [[0, 30]]}]  # covers 10 gennaio 2000 only
-    warnings = check_warnings(events, text=text, spans=spans)
+    warnings = check_warnings(events)
     messages = " | ".join(msg for _, msg in warnings)
     assert "Date is null" in messages
     assert "Duplicate identical event" in messages
-    assert "15 febbraio 2000" in messages

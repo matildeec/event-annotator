@@ -3,27 +3,6 @@ import itertools
 import json
 import random
 from pathlib import Path
-from typing import Literal
-
-from pydantic import BaseModel
-
-
-class TextsConfig(BaseModel):
-    path: str
-    id_column: str = "case_id"
-    text_column: str = "lavori_preparatori"
-
-
-class ProjectConfig(BaseModel):
-    name: str
-    texts: TextsConfig
-    annotation: str | None = None
-    notes: str | None = None
-    mode: Literal["annotate", "review"]
-    blind: bool
-    assignments: dict[str, list[str]]
-    output_dir: str
-    seed: int | None = None
 
 
 def load_texts(
@@ -83,40 +62,30 @@ def assign_documents(
     return assignments
 
 
-def create_project(
+def split_texts(
     texts_path: Path,
     users: list[str],
-    output_dir: Path,
-    annotation_path: Path | None = None,
-    notes_path: Path | None = None,
-    id_column: str = "case_id",
-    text_column: str = "lavori_preparatori",
+    out_dir: Path,
     per_doc: int | None = None,
     seed: int | None = None,
-    name: str | None = None,
-) -> Path:
-    docs = load_texts(texts_path, id_column=id_column, text_column=text_column)
-    doc_ids = [d["case_id"] for d in docs]
+    id_column: str = "case_id",
+    text_column: str = "lavori_preparatori",
+) -> dict[str, list[str]]:
+    """Scrive texts_<ID>.csv per ciascun annotatore (solo le sue leggi, righe e colonne invariate) e assignments.json."""
+    doc_ids = [d["case_id"] for d in load_texts(texts_path, id_column, text_column)]  # controlla colonne e duplicati
+    with texts_path.open("r", encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f)
+        fieldnames = list(reader.fieldnames or [])
+        rows = list(reader)
     assignments = assign_documents(doc_ids, users, per_doc=per_doc, seed=seed)
 
-    output_dir.mkdir(parents=True, exist_ok=True)
-    mode: Literal["annotate", "review"] = "review" if annotation_path else "annotate"
-    cfg = ProjectConfig(
-        name=name or output_dir.name,
-        texts=TextsConfig(path=str(texts_path.resolve()), id_column=id_column, text_column=text_column),
-        annotation=str(annotation_path.resolve()) if annotation_path else None,
-        notes=str(notes_path.resolve()) if notes_path else None,
-        mode=mode,
-        blind=(annotation_path is None),
-        assignments=assignments,
-        output_dir=str(output_dir.resolve()),
-        seed=seed,
-    )
-    project_file = output_dir / "project.json"
-    project_file.write_text(json.dumps(cfg.model_dump(), indent=2, ensure_ascii=False), encoding="utf-8")
-    return project_file
-
-
-def load_project(project_file: Path) -> ProjectConfig:
-    data = json.loads(project_file.read_text(encoding="utf-8"))
-    return ProjectConfig.model_validate(data)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for user, assigned in assignments.items():
+        keep = set(assigned)
+        with (out_dir / f"texts_{user}.csv").open("w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(r for r in rows if (r[id_column] or "").strip() in keep)
+    record = {"source": texts_path.name, "users": users, "per_doc": per_doc, "seed": seed, "assignments": assignments}
+    (out_dir / "assignments.json").write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
+    return assignments

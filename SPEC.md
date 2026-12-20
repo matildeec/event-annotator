@@ -1,11 +1,11 @@
 # Event Annotator — Specification (v1)
 
-Status: **M1 implemented and tested** (36 pytest tests passing); M2 and M3 planned.
+Status: **M1 implemented**, migrated to a static web app for GitHub Pages (no server); M2 partially done (review mode, adapters); M3 planned.
 Working name: **Event Annotator**. Standalone public repository for annotating procedural events in Italian legislation (*lavori preparatori*).
 
 ## 1. Purpose
 
-A local web tool for annotating **ordered sequences of procedural events** in Italian legislative texts, compatible with the dataset *"The Italian lawmaking process: a unified and structured dataset"* (repository `TheItalianLawmakingProcessDataset`, below "the dataset repository").
+A static web app (GitHub Pages, runs entirely in the browser) for annotating **ordered sequences of procedural events** in Italian legislative texts, compatible with the dataset *"The Italian lawmaking process: a unified and structured dataset"* (repository `TheItalianLawmakingProcessDataset`, below "the dataset repository").
 
 Design goal: **the fast path is the correct path, with zero automation bias.** Structured UI controls (activity keys `1–8`, Italian `GG · Mese · AAAA` date picker, `1–14` committee toggles, auto-uppercased chips, real-time Pydantic validation) eliminate transcription errors without relying on regex/LLM prefill that could inflate inter-annotator agreement. (Motivation: the dataset's 100-law reference was hand-edited in JSON and contained 71 transcription errors across 29 laws.)
 
@@ -13,8 +13,8 @@ Design goal: **the fast path is the correct path, with zero automation bias.** S
 
 | Workflow | Input | What the user does |
 |---|---|---|
-| **annotate** (UI) | texts CSV (uploaded from browser or via `annotator init`) | reads each law and records events from scratch (blind by construction) |
-| **review** (UI, M2) | texts CSV + 1 annotation file (+ optional `notes.csv`) | reviews, corrects, or adjudicates disagreements shown as badges/filters |
+| **annotate** (UI) | the annotator's own texts CSV (from `annotator split`) | reads each law and records events from scratch (blind by construction) |
+| **review** (UI) | texts CSV + 1 native annotation JSON (+ optional `notes.csv`) | reviews, corrects, or adjudicates disagreements shown as badges/filters |
 | **agreement** (CLI, M3) | texts CSV + ≥2 frozen annotation files | computes IAA metrics, CIs, confusion matrices, and exports `disagreements.csv` (usable directly as `notes.csv` in review mode) |
 
 ## 2. Non-goals (v1)
@@ -22,51 +22,43 @@ Design goal: **the fast path is the correct path, with zero automation bias.** S
 - **No generic profile engine**: v1 is built directly for Italian lawmaking using Python/Pydantic schemas. Generalization happens only if a second domain is needed.
 - **No regex/model prefill in v1**: deferred to avoid automation bias in blind IAA studies; transcription errors are prevented via guided UI widgets and live schema validation instead.
 - **No third UI for compare/adjudication**: agreement is computed via CLI; adjudication reuses `review` mode fed with `disagreements.csv`.
-- **No hosting, accounts, or network access**: binds to `127.0.0.1` only; all data stays on disk.
-- **No hidden inputs**: in `annotate` mode the server only opens the texts CSV and the user's own outputs (blind by construction). Starting `review` from a model output is allowed, recorded as `"blind": false`, and flagged in the UI.
+- **No backend, accounts, or network access**: the page is static; CSV and annotations never leave the browser (localStorage + downloaded files).
+- **No hidden inputs**: blindness comes from `annotator split` giving each annotator a CSV with only their laws. Starting `review` from an existing annotation file is allowed, recorded as `"blind": false`, and flagged in the UI.
 - **No keystroke logging, mouse tracking, or granular field telemetry**.
-- **No Node.js, npm, build step, or CDN**: pure Python backend + Vue 3 browser build vendored locally.
+- **No npm, build step, or CDN**: Vue 3 browser build vendored locally. Node.js is used only to run the JS unit tests.
 - **No runtime dependency on the dataset repository** (section 11).
 
 ## 3. Architecture and Stack
 
-- **Python 3.10+**, packaged via `pyproject.toml` (`pip install -e .`, `pip install -e ".[dev]"`, `pip install -e ".[agreement]"`), console entry point `annotator`.
-- **Backend**: **FastAPI + Uvicorn + Pydantic v2** — concise routing, automatic request/response typing, and single-source-of-truth schema validation.
-- **Agreement extra** (`[agreement]`): `numpy`, `scipy` (Hungarian assignment, bootstrap). `annotate` and `review` work without it.
-- **Frontend**: **Vue 3** (`vue.esm-browser.prod.js`, MIT, vendored in `annotator/static/vendor/`), one HTML file, ES2020 JS module, one CSS file. Zero build step, works offline in current Chrome, Firefox, and Safari.
-- **License**: MIT (matching the dataset repository).
+Two parts, no server:
+
+- **`docs/` — web app for annotators (GitHub Pages)**: `index.html`, `app.js` (Vue 3 UI), `logic.js` (pure functions: CSV parsing, Camera/Senato segmentation, date highlighting, schema validation ported from `models.py`, non-blocking warnings, export and draft files), `style.css`, `guidelines.md`, `vendor/vue.esm-browser.prod.js`. Publish with *Settings → Pages → Deploy from a branch → `main` / `docs`*. Locally: `python -m http.server -d docs` then open `http://127.0.0.1:8000` (ES modules do not load from `file://`).
+- **`annotator/` — Python CLI for the coordinator** (Python 3.10+, `pip install -e .`, only dependency Pydantic v2): splitting texts, authoritative validation of returned files, format conversion, freezing, and (M3) agreement.
 
 ```
 event-annotator/
-  pyproject.toml, README.md, LICENSE, SPEC.md, .gitignore
+  pyproject.toml, SPEC.md, .gitignore
+  docs/                      # GitHub Pages site (see above)
   annotator/
-    __main__.py, cli.py      # init, serve, export, freeze (M3: agreement)
-    server.py                # FastAPI app, launcher + locked mode, API routes, static files
-    models.py                # Pydantic schemas (Event, CaseAnnotation, validation)
-    project.py               # project.json, mode derivation, reproducible random assignments
-    storage.py               # atomic JSON writes, .bak backup, sidecars, export, freeze
-    segment.py               # Chamber section splitting with exact CSV offsets
-    checks.py                # non-blocking warnings (vendored flag.py + heuristics + date spans)
-    guidelines.md            # annotation codebook rendered in UI Guidelines modal
+    __main__.py, cli.py      # split, validate, convert, freeze (M3: agreement)
+    models.py                # Pydantic schemas (authoritative validation)
+    project.py               # load_texts, reproducible assignments, split_texts
+    storage.py               # byte-compatible JSON, validate_annotation_file, freeze
+    checks.py                # non-blocking warnings (vendored flag.py + heuristics)
+    adapters.py              # native JSON, dataset JSONL, extraction JSONL, notes CSV
     vendored/                # minimal copied code from dataset repo + VENDORED.md
-    static/
-      index.html
-      app.js
-      style.css
-      vendor/vue.esm-browser.prod.js
-    adapters.py              # (M2) loaders for gold_standard, dataset JSONL, extraction JSONL
-    agreement.py             # (M3) Jaccard, alignment, F1, kappa, bootstrap, disagreements.csv
   tests/
+    fixtures/validation_cases.json   # shared by pytest and the JS tests (parity)
+    logic.test.mjs                   # node --test tests/logic.test.mjs
 ```
 
 CLI entry points:
 ```bash
-annotator serve                                                        # web launcher (upload CSV / resume / export)
-annotator init --texts <csv> --users A B C D --per-doc 2 --seed 2027 --out <dir>
-annotator serve --project <dir>/project.json --user <ID>               # locked blind session
-annotator export --project <dir>/project.json --user <ID> --output <file.json>
-annotator freeze --project <dir>/project.json
-annotator agreement --texts <csv> --files <dir>/frozen/*.json --out <report_dir>   # M3
+annotator split --texts all.csv --users A B C D --per-doc 2 --seed 2027 --out batch/   # texts_<ID>.csv + assignments.json
+annotator validate --texts batch/texts_A.csv --annotation annotation_A.json             # exit 1 on errors
+annotator convert --input preparatory_work.jsonl --output native.json                  # JSONL -> JSON the web app reads
+annotator freeze --files annotation_*.json --out frozen/                               # copies + SHA-256 manifest
+annotator agreement --texts <csv> --files frozen/*.json --out <report_dir>             # M3
 ```
 
 ## 4. Domain Schema and Guidelines
@@ -117,7 +109,7 @@ Output JSON envelope:
 }
 ```
 
-### 4.2 Annotation Rules (`annotator/guidelines.md`)
+### 4.2 Annotation Rules (`docs/guidelines.md`)
 
 Aligned with Table 5 (Codebook) and `event_extraction_instruct.txt`:
 1. One date per event (`"3 e 4 maggio"` = 2 events; days inherit following month and year).
@@ -137,64 +129,40 @@ Remaining open guideline decisions (documented in `guidelines.md`, not hard-code
 
 ### 4.3 Segmentation and Strata
 
-- **Sections** (`segment.py`): split at `Camera dei deputati (atto n. ...):` / `Senato della Repubblica (atto n. ...):` (tolerate typos such as `"Sentato"`), mapped to `camera` / `senato`, preserving exact CSV character offsets. No sentence splitting (keeps browser offset computation simple and exact).
+- **Sections** (`docs/logic.js`, `segmentText`): split at `Camera dei deputati (atto n. ...):` / `Senato della Repubblica (atto n. ...):` (tolerate typos such as `"Sentato"` and a colon before the parenthesis, `Camera dei deputati: (atto n. ...).`), mapped to `camera` / `senato`, preserving exact CSV character offsets. No sentence splitting. Offsets are JavaScript string indices (UTF-16 code units), the same unit used by text selections.
 - **Strata** (for agreement/bootstrap in M3): `legislature <= 12` → `"pre-1996"`, otherwise `"post-1996"`.
 
-## 5. Data and Project Files
+## 5. Data Files
 
 ### 5.1 Inputs
 
-- **Texts CSV** (required): columns `case_id` and `lavori_preparatori` (overridable). Extra columns (`titolo`, `data`, `num_articoli`, `descrizione`, `legislature`) are preserved as metadata; `data` is labeled `G.U.` (Gazzetta Ufficiale publication date, not an event).
-- **Annotation file** (optional, M2 `review`): native format, or converted on load via `adapters.py`:
-  - published event log `dataset/preparatory_work.jsonl` (`law_id`, `events`, English keys/values);
-  - raw LLM extraction JSONL (`id`, `output.events` or `output.eventi`).
-- **Notes CSV** (optional, M2 `review`): columns `doc_id,ref_event,pred_event,attribute,verdict,note` (accept `law_id` alias).
+- **Texts CSV** (required): columns `case_id` and `lavori_preparatori` (overridable in the UI). Extra columns (`titolo`, `data`, `num_articoli`, `descrizione`, `legislature`) are shown as metadata; `data` is labeled `G.U.` (Gazzetta Ufficiale publication date, not an event). Each annotator receives their own `texts_<ID>.csv` from `annotator split` (rows copied verbatim).
+- **Annotation file** (optional, `review`): native JSON `{"casi": [...]}`. Dataset `preparatory_work.jsonl` and raw LLM extraction JSONL are converted first with `annotator convert`.
+- **Notes CSV** (optional, `review`): columns `doc_id,ref_event,pred_event,attribute,verdict,note` (accept `law_id` alias).
 
-### 5.2 Project Configuration (`project.json`)
+### 5.2 Outputs (downloaded from the browser)
 
-Created either by `annotator init` or via the browser CSV launcher (stored in `./annotator_projects/<name>/`, excluded from git):
-- 0 annotation files → `mode: "annotate"`, `blind: true`
-- 1 annotation file → `mode: "review"`, `blind: false`
+- **`annotation_<ID>.json`** — validated final export, byte-compatible with `gold_standard.json`. Blocked while any law has errors or no events. This is what the annotator sends back.
+- **`bozza_<ID>.json`** — work file to resume later or on another computer: `{"format": "event-annotator-work", "version": 1, "user", "csv_name", "csv_sha256", "mode", "blind", "spans", "status", "notes", "casi": [...]}`. It is also a native annotation file, so `annotator validate` accepts it. `spans` = `{"<case_id>": [{"sequence_id": 1, "spans": [[start, end], ...]}]}`; `status` = per law `{"status": "todo|in_progress|done", "uncertain", "note", "started_at", "updated_at"}`.
 
-```json
-{
-  "name": "test60",
-  "texts": {"path": "/abs/path/test_sample_60.csv", "id_column": "case_id", "text_column": "lavori_preparatori"},
-  "annotation": null,
-  "notes": null,
-  "mode": "annotate",
-  "blind": true,
-  "assignments": {"A": ["092G0004"], "B": ["092G0004"]},
-  "output_dir": "/abs/path/test60",
-  "seed": 2027
-}
-```
+### 5.3 Coordinator files
 
-Users only ever see documents listed in their `assignments`.
-
-### 5.3 Outputs and Sidecars (all inside `output_dir`)
-
-Input files are never modified. Per user `<ID>`:
-- `annotation_<ID>.json`: working file in output schema format (only assigned documents).
-- `annotation_<ID>.json.bak`: automatic backup of the previous saved state.
-- `spans_<ID>.json`: `{"<case_id>": [{"sequence_id": 1, "spans": [[start, end], ...]}]}` (exact CSV character offsets).
-- `status_<ID>.json`: per document `{"status": "todo|in_progress|done", "uncertain": false, "note": "", "started_at": "...", "updated_at": "..."}`.
+`annotator split` writes `assignments.json` (`source`, `users`, `per_doc`, `seed`, `assignments`) next to the per-user CSVs, so assignments are reproducible and documented.
 
 ## 6. User Interface (Vue 3)
 
-### 6.1 Launcher Screen (when started with `annotator serve` without `--project`)
-- Upload a local CSV (`file.text()` sent as JSON, zero extra backend dependencies), pick project name and user ID, and start immediately.
-- Resume any saved project in the workspace folder with one click.
-- Disabled (`403`) when launched in locked blind mode (`annotator serve --project ... --user ...`).
+### 6.1 Home Screen
+- **Continua il lavoro**: shown when this browser holds a saved session (one slot): CSV name, annotator ID, laws done, last change, and a warning if changes have not been downloaded as a draft.
+- **Inizia / riprendi da file**: texts CSV (required), optional JSON (a draft → resume with spans/status/notes; a native annotation file → `review` mode, `blind: false`, with optional notes CSV), annotator ID, advanced column names. Replacing a session with undownloaded changes asks for confirmation; a draft made from a different CSV (SHA-256 mismatch) asks before loading.
 
 ### 6.2 Fixed 2-Row Header
-- **Row 1 (fixed dark navigation bar)**: `← Progetti` (when unlocked), project/user badge, centered document selector (`← [4 / 60 — 089G0172 (in_progress)] →`), error/warning pills, autosave indicator (tooltip shows exact disk path), **`Export JSON`** button, **`Guidelines`** button (`G`), and **`?`** shortcuts button.
+- **Row 1 (fixed dark navigation bar)**: `← Home`, CSV/user badge, centered document selector (`← [4 / 60 — 089G0172 (in_progress)] →`), error/warning pills, autosave indicator, **`Bozza`** (downloads the work file; a dot marks undownloaded changes), **`Export JSON`**, **`Guidelines`** (`G`), and **`?`** shortcuts button.
 - **Row 2 (law metadata & status)**: `case_id`, prominent **`Leg. <N>`** badge, law number, `G.U.` date, article count, plus `todo / in_progress / done` selector, `uncertain` toggle, and document note.
 
 ### 6.3 Left Panel: Text
 - Top card showing the full, untruncated law description (`Oggetto della legge`).
 - Sections grouped by `CAMERA` / `SENATO` badge; 1-to-1 display sanitization converts legacy control character `\x9b` to `°` while preserving exact CSV character offsets.
-- **Warm yellow highlight** marks dates in the text not yet covered by any event date or linked phrase; disappears automatically as soon as that date is entered on an event card.
+- **Warm yellow highlight** marks every date mention in the text (readability aid only, no coverage check).
 - **Soft blue highlight** marks phrases linked to events (vivid blue on hover/select; clicking selects the card).
 
 ### 6.4 Right Panel: Activity-Tailored Event Cards
@@ -204,7 +172,7 @@ Input files are never modified. Per user `<ID>`:
   - **Activity-specific visibility**: shows only relevant fields per activity (e.g., `presentazione` shows `Proponenti` + `co_firmatari`; `assegnazione` shows `Sede` + `Comm 1–14` + custom anchored `+ organo` dropdown; `richiesta_parere` shows fixed `consultiva` badge + `Comm`). Any non-empty field remains visible if activity is changed so no data is ever hidden.
   - **Auto-uppercase chips** (`persons`, `commissions`) committed on `Enter`, comma, or `blur` (zero lost inputs).
   - **Auto-scroll + focus on `GG`** on row creation and duplication (`Dup` / `Ctrl+D`) for rapid entry of consecutive examination dates.
-- **Browser Export (`Export JSON`)**: validates all assigned documents and downloads `annotation_<ID>.json`; if errors exist, opens a clickable list of documents to fix plus a secondary option to download an unvalidated draft backup (`draft_annotation_<ID>.json`).
+- **Browser Export (`Export JSON`)**: validates all documents and downloads `annotation_<ID>.json`; if errors exist, opens a clickable list of documents to fix plus an option to download the work file (`bozza_<ID>.json`).
 
 ### 6.5 Keyboard Shortcuts
 
@@ -221,31 +189,26 @@ Input files are never modified. Per user `<ID>`:
 | `G` | Open / close Guidelines & Codebook |
 | `?` | Open / close Shortcuts & file path |
 
-## 7. Validation (`models.py` + `checks.py`)
+## 7. Validation
 
-- **Errors** (block marking document `"done"` and block validated export):
-  Pydantic validation in `models.py` (all 10 required keys, types, enums, real calendar date in `1948-01-01..2027-12-31`, uppercase, no `"ed altri"`, cross-field `sede` constraints) + document has 0 events.
-- **Warnings** (never block, implemented in `checks.py`):
-  - anomaly checks from vendored `flag.py` (sequence–date mismatch, chronology inversion, approval without prior committee/floor examination in the same chamber);
-  - `date is None`;
-  - dates in the text not yet covered by an event date or linked phrase;
-  - `esame_aula` without `approvazione` in the same chamber, or plenary `approvazione` (no `commissions` and `sede` not `deliberante`/`legislativa`) without `esame_aula`;
-  - duplicate identical events;
-  - `con_modificazioni=True` outside `approvazione`;
-  - title prefixes (`ON.`, `SEN.`, `MINISTRO`, ...) in `persons` via vendored `TITLES_REGEX`.
+- **In the browser** (`docs/logic.js`), live while annotating:
+  - **Errors** (block marking a law `done` and block export): port of the Pydantic rules in `models.py` (all 10 keys, no extra keys, types, enums, real calendar date in `1948-01-01..2027-12-31`, uppercase, no `"ed altri"`, cross-field `sede` constraints) + law with 0 events.
+  - **Warnings** (never block): `date is None`; `esame_aula` without `approvazione` in the same chamber, or plenary `approvazione` without `esame_aula`; duplicate identical events; `con_modificazioni=True` outside `approvazione`; title prefixes in `persons`.
+- **In the CLI** (`annotator validate`), authoritative, on every returned file: Pydantic `models.py` + every law of the annotator's CSV must be present + all warnings above **plus** the vendored `flag.py` anomaly checks (sequence–date mismatch, chronology inversion, approval without prior committee/floor examination).
+- **Parity**: `tests/fixtures/validation_cases.json` runs in both pytest and `node --test`. Known difference: Pydantic's lax mode also accepts e.g. `"true"` for a boolean; the UI cannot produce such values.
 
 Parity requirement (M2): on the dataset repository's `gold_standard.json`, validation must reject exactly the events rejected by `verify_event_schema` (two events in `088G0216` missing keys) and nothing else.
 
 ## 8. Persistence and Safety
 
-- Debounced autosave (500 ms) via `PUT /api/doc/{doc_id}` protected by a `threading.Lock`, with a `beforeunload` warning while saving.
-- Atomic writes (`tempfile` + `os.fsync` + `os.replace`) keeping a `.bak` copy of the previous state.
-- Reopening the app restores the last document; if `status="done"` is sent while validation errors exist, edits are still saved and status stays `"in_progress"` (`done_blocked: true`).
+- Debounced autosave (500 ms) of the whole session into `localStorage` (one slot: CSV text + annotations, spans, status, notes); pending changes are flushed on page close.
+- The browser cannot write to disk: the downloaded **draft** is the durable copy. The UI marks undownloaded changes and the help dialog says to download the draft at the end of each session. If `localStorage` is full, the save indicator says so.
+- If `status="done"` is set while validation errors exist, edits are still saved and status stays `"in_progress"`.
 
 ## 9. Freeze, Agreement, and Adjudication (CLI)
 
-### 9.1 Freeze (implemented in M1)
-`annotator freeze --project <dir>/project.json` copies every user's working annotation file into `output_dir/frozen/` and writes SHA-256 checksums to `frozen/manifest.json`. Run once blind annotation finishes and before any discussion.
+### 9.1 Freeze
+`annotator freeze --files annotation_*.json --out frozen/` copies the returned (validated) files and writes SHA-256 checksums to `frozen/manifest.json`. Run once blind annotation finishes and before any discussion.
 
 ### 9.2 Agreement & Adjudication (M3)
 `annotator agreement` verifies frozen SHA-256 hashes and computes metrics matching the dataset repository's evaluation scripts:
@@ -255,23 +218,7 @@ Parity requirement (M2): on the dataset repository's `gold_standard.json`, valid
 - **Per-attribute precision, recall, micro-F1** + **Cohen's kappa** on `activity` over aligned pairs + **stratified bootstrap CIs** (10,000 resamples within `pre-1996`/`post-1996` strata, percentiles 2.5/97.5, seed `42`).
 - Outputs `agreement.csv`, `agreement.txt`, and `disagreements.csv` formatted directly as a `review`-mode `notes.csv` so adjudication runs inside `review` mode without a third UI.
 
-## 10. HTTP API (`127.0.0.1` only)
-
-| Method & Path | Purpose |
-|---|---|
-| `GET /api/projects` | launcher: list saved projects in workspace (`locked: true` hides workspace) |
-| `POST /api/projects/upload` | launcher: create project from uploaded CSV text (`403` when locked) |
-| `POST /api/projects/open` | launcher: activate a saved project (`403` when locked) |
-| `POST /api/projects/close` | launcher: return to project picker (`403` when locked) |
-| `GET /api/project` | active project metadata, user, mode, blind, locked, output path, enums, document list, guidelines |
-| `GET /api/doc/{doc_id}` | text, metadata, chamber sections, date entries, events, spans, status, validation (`403` if unassigned) |
-| `PUT /api/doc/{doc_id}` | save events, spans, status atomically; return validation |
-| `POST /api/validate` | validate events list → per-row errors and warnings |
-| `GET /api/export` | download validated JSON (`400` with structured error list if invalid; `?draft=true` for unvalidated draft) |
-
-Strict path containment: reject `..` or absolute paths; serve only files inside the workspace/project directory and declared inputs.
-
-## 11. Relationship with the Dataset Repository
+## 10. Relationship with the Dataset Repository
 
 - **No runtime dependency**: this repo never imports from `TheItalianLawmakingProcessDataset`.
 - **Minimal vendored code** in `annotator/vendored/` with `VENDORED.md` (pinned commit `d9a1cf076f668f47f64edb4246db70f665d153d9`, branch `reviewer-revisions`):
@@ -279,22 +226,15 @@ Strict path containment: reject `..` or absolute paths; serve only files inside 
   - `text_rules.py`: `FIELD_MAPPING_*`, `ACTIVITY_*`, `PROCEDURAL_MODE_*`, `ROMAN_TO_ARABIC`, `TITLES_REGEX`, `canonicalize_commission_name`, `clean_persons`, `MONTHS_IT`.
 - **Parity & drift tests** (M2/M3) run when `DATASET_REPO` is set in the environment (skipped cleanly otherwise).
 
-## 12. Tests and Acceptance Criteria
+## 11. Tests and Acceptance Criteria
 
-Automated (`pytest`):
-- **M1 (implemented, 36 tests passing)**:
-  - Schema & validation (`test_models.py`): key order, missing keys rejected, calendar date bounds, uppercase & `"ed altri"`, cross-field `sede` constraints, empty/mixed document validation.
-  - Section segmentation (`test_segment.py`): Camera/Senato + typo tolerance, exact character offsets.
-  - Project & storage (`test_project_storage.py`): balanced reproducible assignments, mode derivation, atomic save + `.bak`, byte-compatible export, freeze SHA-256 manifest, invalid export refusal.
-  - Warnings (`test_checks.py`): `flag.py` anomalies, committee approval with `sede=null`, title prefix warning, duplicates, uncovered date detection.
-  - Server & security (`test_server.py`): blindness/403 on unassigned docs, `done_blocked` on errors, launcher upload/resume/export (valid, 400 errors, draft), locked-mode 403, path traversal rejection.
-- **M2/M3 (planned, parity tests gated on `DATASET_REPO`)**:
-  - Adapters parity (`gold_standard.json`, `preparatory_work.jsonl`, extraction JSONL).
-  - Round-trip byte-identity and validation parity on `gold_standard.json`.
-  - Agreement parity (`0.9273` mean Jaccard, per-attribute P/R to 4 decimals), partial coverage, tampered frozen file refusal, and `disagreements.csv` → `review` integration.
+Automated:
+- **pytest** (`tests/`): schema & validation (`test_models.py`), warnings (`test_checks.py`), adapters and notes (`test_adapters_review.py`), assignments, `split`, `validate` (incl. browser draft files), byte-compatible format and freeze (`test_project_storage.py`), shared validation cases; parity tests gated on `DATASET_REPO` (`test_parity.py`).
+- **node** (`node --test tests/logic.test.mjs`): CSV parsing (quotes, newlines, BOM, duplicates), Camera/Senato segmentation with exact offsets, date mentions, warnings, export blocking/renumbering/format, draft round-trip, notes CSV, shared validation cases.
+- **M3 (planned)**: agreement parity (`0.9273` mean Jaccard, per-attribute P/R to 4 decimals), partial coverage, tampered frozen file refusal, and `disagreements.csv` → `review` integration.
 
-## 13. Milestones
+## 12. Milestones
 
-1. **M1 — Annotate MVP (done)**: Pydantic schema, chamber segmentation, non-blocking warnings, FastAPI server (launcher + locked blind mode), modern Vue 3 UI (2-row fixed header, Italian date picker, activity-tailored cards, drag-and-drop, text linking, formatted Guidelines modal, browser Export JSON), atomic autosave, `freeze`, 36 tests.
+1. **M1 — Annotate MVP (done)**: Pydantic schema, chamber segmentation, non-blocking warnings, Vue 3 UI (2-row fixed header, Italian date picker, activity-tailored cards, drag-and-drop, text linking, Guidelines modal, Export JSON), `freeze`. Migrated from a FastAPI server to a static GitHub Pages app + coordinator CLI (`split`, `validate`, `convert`).
 2. **M2 — Review & Adapters**: `review` mode, `notes.csv` badges/filters, dataset/extraction adapters, `DATASET_REPO` parity tests.
 3. **M3 — Agreement & Release**: `agreement.py` CLI + `disagreements.csv` adjudication bridge, `demo/` sample dataset, `README.md` with quickstart, v1.0 tag.

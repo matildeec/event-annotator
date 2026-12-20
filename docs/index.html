@@ -4,33 +4,57 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Event Annotator</title>
-  <link rel="stylesheet" href="/static/style.css" />
+  <link rel="stylesheet" href="style.css?v=3" />
 </head>
 <body>
   <div id="app" v-cloak>
-    <!-- LAUNCHER SCREEN (when started without --project) -->
+    <!-- HOME: tutto resta nel browser, nessun file lascia il computer -->
     <div class="launcher-wrap" v-if="launcherMode">
       <div class="launcher-header">
         <h1>Event Annotator</h1>
-        <p class="launcher-sub">Annotazione locale di eventi legislativi · salvataggio automatico in <code>{{ workspacePath }}</code></p>
+        <p class="launcher-sub">I testi e le annotazioni restano in questo browser: nessun dato viene inviato in rete.</p>
       </div>
 
       <div class="launcher-grid">
+        <div class="launcher-card" v-if="savedSession">
+          <h2>Continua il lavoro</h2>
+          <div class="saved-item">
+            <div>
+              <strong>{{ savedSession.csv_name }}</strong>
+              <div class="saved-meta">
+                {{ savedSession.user }} · {{ savedSession.done }} / {{ savedSession.doc_count }} leggi completate
+                <span v-if="savedSession.mode === 'review'"> · revisione</span>
+              </div>
+              <div class="saved-meta" v-if="savedSession.updated_at">
+                Ultima modifica {{ new Date(savedSession.updated_at).toLocaleString('it-IT') }}
+              </div>
+              <div class="saved-meta saved-warn" v-if="savedSession.undownloaded">
+                Modifiche non ancora scaricate come bozza
+              </div>
+            </div>
+            <button class="btn-primary" @click="resumeStored">Continua</button>
+          </div>
+        </div>
+
         <div class="launcher-card">
-          <h2>Nuovo progetto da CSV</h2>
+          <h2>{{ savedSession ? "Inizia o riprendi da file" : "Inizia" }}</h2>
           <div class="form-row">
-            <label>File CSV delle leggi</label>
+            <label>CSV delle leggi *</label>
             <input type="file" accept=".csv,text/csv" @change="onFileSelected" />
           </div>
-          <div class="form-row two-col">
-            <div>
-              <label>Nome progetto</label>
-              <input type="text" v-model="uploadForm.name" placeholder="es. test60" />
-            </div>
-            <div>
-              <label>ID annotatore</label>
-              <input type="text" v-model="uploadForm.user" placeholder="es. ME" />
-            </div>
+          <div class="form-row">
+            <label>Bozza o annotazioni da rivedere <span class="opt-hint">(opzionale, .json)</span></label>
+            <input type="file" accept=".json" @change="onJsonSelected" />
+            <span class="file-ok" v-if="uploadForm.json_kind === 'work'">✓ bozza di lavoro: riprendi da dove eri rimasto</span>
+            <span class="file-ok" v-if="uploadForm.json_kind === 'review'">✓ annotazioni esistenti: modalità revisione</span>
+          </div>
+          <div class="form-row" v-if="uploadForm.json_kind === 'review'">
+            <label>CSV note / disaccordi <span class="opt-hint">(opzionale)</span></label>
+            <input type="file" accept=".csv,text/csv" @change="onNotesFileSelected" />
+          </div>
+          <div class="form-row">
+            <label>ID annotatore *</label>
+            <input type="text" v-model="uploadForm.user" placeholder="es. A" />
           </div>
           <details class="advanced-cols">
             <summary>Nomi colonne CSV (default: case_id, lavori_preparatori)</summary>
@@ -46,32 +70,11 @@
             </div>
           </details>
           <div class="banner banner-err" v-if="uploadError">{{ uploadError }}</div>
-          <button class="btn-primary" @click="submitUpload" :disabled="!uploadForm.csv_text || uploading">
-            {{ uploading ? "Caricamento..." : "Carica CSV e inizia" }}
-          </button>
-        </div>
-
-        <div class="launcher-card">
-          <h2>Riprendi progetto salvato</h2>
-          <p class="empty-launcher" v-if="savedProjects.length === 0">
-            Nessun progetto salvato nella cartella di lavoro.
-          </p>
-          <div class="saved-list" v-else>
-            <div class="saved-item" v-for="p in savedProjects" :key="p.name">
-              <div>
-                <strong>{{ p.label }}</strong>
-                <div class="saved-meta">{{ p.num_docs }} leggi · modalità {{ p.mode }}</div>
-              </div>
-              <div class="saved-actions">
-                <button
-                  v-for="u in p.users"
-                  :key="u"
-                  class="btn-secondary"
-                  @click="openSavedProject(p.name, u)"
-                >Apri ({{ u }})</button>
-              </div>
-            </div>
-          </div>
+          <button
+            :class="savedSession ? 'btn-secondary' : 'btn-primary'"
+            @click="submitUpload"
+            :disabled="!uploadForm.csv_text || !uploadForm.user.trim() || uploading"
+          >{{ uploading ? "Caricamento..." : "Inizia" }}</button>
         </div>
       </div>
     </div>
@@ -83,29 +86,32 @@
         <!-- Row 1: Fixed navigation bar -->
         <div class="topbar-nav">
           <div class="nav-left">
-            <button class="btn-ghost" v-if="!project.locked" @click="backToLauncher" title="Torna ai progetti">
-              ← Progetti
+            <button class="btn-ghost" @click="backToLauncher" title="Torna alla pagina iniziale">
+              ← Home
             </button>
             <span class="proj-badge">{{ project.name }} · {{ project.user }}</span>
             <span class="badge badge-warn" v-if="!project.blind">NOT BLIND</span>
           </div>
 
           <div class="nav-center">
-            <button class="btn-nav" @click="prevDoc" :disabled="currentIndex === 0" title="Ctrl/Cmd+←">←</button>
+            <button class="btn-nav" @click="prevDoc" :disabled="!canPrevDoc" title="Ctrl/Cmd+←">←</button>
             <select class="doc-select" :value="currentIndex" @change="openDoc(Number($event.target.value))">
-              <option v-for="(d, i) in project.documents" :key="d.case_id" :value="i">
-                {{ i + 1 }} / {{ project.documents.length }} — {{ d.case_id }} ({{ d.status }})
+              <option v-for="item in filteredDocuments" :key="item.doc.case_id" :value="item.origIdx">
+                {{ docOptionLabel(item) }}
               </option>
             </select>
-            <button class="btn-nav" @click="nextDoc" :disabled="currentIndex >= project.documents.length - 1" title="Ctrl/Cmd+→">→</button>
+            <button class="btn-nav" @click="nextDoc" :disabled="!canNextDoc" title="Ctrl/Cmd+→">→</button>
           </div>
 
           <div class="nav-right">
             <span class="pill pill-err" v-if="validation.errors.length">E: {{ validation.errors.length }}</span>
             <span class="pill pill-warn" v-if="validation.warnings.length">W: {{ validation.warnings.length }}</span>
-            <span class="save-state" :class="saveState" :title="'Salvataggio automatico in: ' + project.output_file">
-              {{ saveState }}
+            <span class="save-state" :class="saveState" title="Salvataggio automatico nel browser">
+              {{ saveState === 'error' ? 'spazio esaurito: scarica la bozza' : saveState }}
             </span>
+            <button class="btn-ghost" @click="downloadDraft" title="Scarica il file di lavoro per riprendere più tardi o su un altro computer">
+              Bozza<span class="dirty-dot" v-if="dirtySinceDownload" title="Modifiche non ancora scaricate"></span>
+            </button>
             <button class="btn-export" @click="exportJson" title="Valida e scarica il file JSON annotato">
               Export JSON
             </button>
@@ -157,7 +163,7 @@
         <!-- Left: text -->
         <section class="panel text-panel">
           <div class="panel-bar">
-            <span>Seleziona una frase e premi <strong>1–8</strong> per creare un evento · le date in giallo non sono ancora negli eventi</span>
+            <span>Seleziona una frase e premi <strong>1–8</strong> per creare un evento</span>
           </div>
           <div class="text-scroll">
             <div class="law-desc-card" v-if="docMeta.description">
@@ -175,7 +181,7 @@
                 :class="{
                   'span-linked': chunk.isLinked,
                   'span-active': chunk.isActive,
-                  'date-uncovered': chunk.isUncoveredDate
+                  'date-mention': chunk.isDate
                 }"
                 @click="chunk.rowIdx !== null && selectRow(chunk.rowIdx)"
               >{{ displayText(chunk.text) }}</span></div>
@@ -203,8 +209,37 @@
             </div>
           </div>
 
-          <!-- Document-level errors & warnings -->
+          <!-- Review / error quick filters -->
+          <div class="filter-bar" v-if="project.mode === 'review' || docsWithErrorsCount > 0 || docsWithNotesCount > 0">
+            <button
+              class="filter-pill"
+              :class="{ active: docFilter === 'all' }"
+              @click="setDocFilter('all')"
+            >Tutte le leggi ({{ project.documents.length }})</button>
+            <button
+              class="filter-pill filter-err"
+              v-if="docsWithErrorsCount > 0 || docFilter === 'errors'"
+              :class="{ active: docFilter === 'errors' }"
+              @click="setDocFilter('errors')"
+            >Solo leggi con errori ({{ docsWithErrorsCount }})</button>
+            <button
+              class="filter-pill filter-note"
+              v-if="docsWithNotesCount > 0 || docFilter === 'notes'"
+              :class="{ active: docFilter === 'notes' }"
+              @click="setDocFilter('notes')"
+            >Solo leggi con note ({{ docsWithNotesCount }})</button>
+            <label class="checkbox-inline filter-rows-toggle">
+              <input type="checkbox" v-model="onlyFlaggedRows" />
+              Solo righe con errori/note
+            </label>
+          </div>
+
+          <!-- Document-level errors, warnings & missing-event notes -->
           <div class="banner banner-err" v-for="(e, i) in docErrors" :key="'de'+i">{{ e.message }}</div>
+          <div class="banner banner-note" v-for="(n, i) in docNotes" :key="'dn'+i">
+            <strong>Nota documento<span v-if="n.attribute"> [{{ n.attribute }}]</span><span v-if="n.verdict"> ({{ n.verdict }})</span>:</strong>
+            {{ n.note || '(nessun testo)' }}
+          </div>
           <div class="banner banner-warn" v-for="(w, i) in docWarnings" :key="'dw'+i">{{ w.message }}</div>
 
           <div class="events-scroll">
@@ -215,6 +250,7 @@
             <div
               v-for="(ev, idx) in events"
               :key="idx"
+              v-show="!onlyFlaggedRows || rowErrors(idx).length > 0 || rowNotes(idx).length > 0"
               :data-row="idx"
               class="event-card"
               :class="[
@@ -337,12 +373,12 @@
                       v-for="n in 14"
                       :key="n"
                       class="comm-btn"
-                      :class="{ active: ev.commissions.includes('COMMISSIONE ' + n) }"
+                      :class="{ active: (ev.commissions || []).includes('COMMISSIONE ' + n) }"
                       @click.stop="toggleCommission(ev, n)"
                     >{{ n }}</button>
                   </div>
                   <div class="chips">
-                    <span class="chip" v-for="(c, ci) in ev.commissions" :key="c">
+                    <span class="chip" v-for="(c, ci) in (ev.commissions || [])" :key="c">
                       {{ c }} <button @click.stop="removeChip(ev, 'commissions', ci)">×</button>
                     </span>
                     <div class="combo-wrap">
@@ -376,7 +412,7 @@
                     {{ ev.activity === 'relazione' ? 'Relatori:' : 'Proponenti:' }}
                   </span>
                   <div class="chips" v-if="showField(ev, 'persons')">
-                    <span class="chip" v-for="(p, pi) in ev.persons" :key="p">
+                    <span class="chip" v-for="(p, pi) in (ev.persons || [])" :key="p">
                       {{ p }} <button @click.stop="removeChip(ev, 'persons', pi)">×</button>
                     </span>
                     <input
@@ -400,7 +436,7 @@
                   <template v-if="showField(ev, 'atti_unificati')">
                     <span class="field-label">Atti unif.:</span>
                     <div class="chips">
-                      <span class="chip" v-for="(u, ui) in ev.atti_unificati" :key="u">
+                      <span class="chip" v-for="(u, ui) in (ev.atti_unificati || [])" :key="u">
                         {{ u }} <button @click.stop="removeChip(ev, 'atti_unificati', ui)">×</button>
                       </span>
                       <input
@@ -415,8 +451,15 @@
                 </div>
               </div>
 
-              <!-- Row errors & warnings -->
+              <!-- Row notes, errors & warnings -->
+              <div class="row-issue note" v-for="(n, ni) in rowNotes(idx)" :key="'n'+ni">
+                <strong>Nota<span v-if="n.attribute"> [{{ n.attribute }}]</span><span v-if="n.verdict"> ({{ n.verdict }})</span>:</strong>
+                {{ n.note || '(nessun testo)' }}
+              </div>
               <div class="row-issue err" v-for="(e, ei) in rowErrors(idx)" :key="'e'+ei">{{ e.message }}</div>
+              <div class="row-issue fix-bar" v-if="hasMissingKeys(ev)">
+                <button class="btn-fix-keys" @click.stop="repairMissingKeys(idx)">Ripara chiavi mancanti</button>
+              </div>
               <div class="row-issue warn" v-for="(w, wi) in rowWarnings(idx)" :key="'w'+wi">{{ w.message }}</div>
             </div>
           </div>
@@ -432,7 +475,7 @@
           <button @click="exportErrorsModal = []">Chiudi</button>
         </div>
         <p class="modal-note">
-          Clicca su un documento per aprirlo e completarlo, oppure scarica una bozza parziale non validata.
+          Clicca su un documento per aprirlo e completarlo, oppure scarica la bozza di lavoro per continuare più tardi.
         </p>
         <div class="export-err-list">
           <div
@@ -449,7 +492,7 @@
           </div>
         </div>
         <div class="modal-footer">
-          <button class="btn-secondary" @click="downloadDraft">Scarica bozza non validata (JSON)</button>
+          <button class="btn-secondary" @click="downloadDraft">Scarica bozza di lavoro</button>
           <button class="btn-primary" @click="exportErrorsModal = []">OK</button>
         </div>
       </div>
@@ -462,8 +505,8 @@
           <h3>Guidelines &amp; Codebook</h3>
           <button class="btn-secondary" @click="showGuidelines = false">Chiudi</button>
         </div>
-        <div class="guidelines-md" v-if="project && project.guidelines" v-html="guidelinesHtml"></div>
-        <p class="modal-note" v-else>Nessuna linea guida trovata in <code>annotator/guidelines.md</code>.</p>
+        <div class="guidelines-md" v-if="guidelines" v-html="guidelinesHtml"></div>
+        <p class="modal-note" v-else>Nessuna linea guida trovata in <code>guidelines.md</code>.</p>
       </div>
     </div>
 
@@ -471,12 +514,12 @@
     <div class="modal-backdrop" v-if="showHelp" @click.self="showHelp = false">
       <div class="modal">
         <div class="modal-head">
-          <h3>Shortcuts &amp; Salvataggio</h3>
+          <h3>Shortcuts &amp; salvataggio</h3>
           <button @click="showHelp = false">Chiudi</button>
         </div>
-        <p class="save-path" v-if="project">
-          <strong>File di lavoro salvato su disco:</strong><br />
-          <code>{{ project.output_file }}</code>
+        <p class="save-path">
+          Il lavoro si salva automaticamente in questo browser. Scarica la <strong>Bozza</strong> a fine sessione:
+          serve per riprendere su un altro computer e come copia di sicurezza (cancellando i dati del browser il lavoro non scaricato si perde).
         </p>
         <ul class="shortcuts-list">
           <li><kbd>1–8</kbd> Crea evento dalla selezione corrente</li>
@@ -493,6 +536,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js"></script>
+  <script type="module" src="app.js?v=3"></script>
 </body>
 </html>

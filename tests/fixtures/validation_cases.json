@@ -1,0 +1,346 @@
+[
+  {
+    "name": "valid presentazione",
+    "event": {
+      "sequence_id": 1,
+      "activity": "presentazione",
+      "date": "1998-04-24",
+      "commissions": [],
+      "sede": null,
+      "persons": [
+        "RONCHI"
+      ],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "camera"
+    },
+    "valid": true
+  },
+  {
+    "name": "valid null date",
+    "event": {
+      "sequence_id": 1,
+      "activity": "presentazione",
+      "date": null,
+      "commissions": [],
+      "sede": null,
+      "persons": [
+        "RONCHI"
+      ],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "camera"
+    },
+    "valid": true
+  },
+  {
+    "name": "valid parere consultiva",
+    "event": {
+      "sequence_id": 1,
+      "activity": "richiesta_parere",
+      "date": "1998-04-24",
+      "commissions": [
+        "COMMISSIONE 1"
+      ],
+      "sede": "consultiva",
+      "persons": [],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "camera"
+    },
+    "valid": true
+  },
+  {
+    "name": "valid unnumbered body",
+    "event": {
+      "sequence_id": 1,
+      "activity": "assegnazione",
+      "date": "1998-04-24",
+      "commissions": [
+        "COMMISSIONE PER LE QUESTIONI REGIONALI"
+      ],
+      "sede": "referente",
+      "persons": [],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "camera"
+    },
+    "valid": true
+  },
+  {
+    "name": "missing key",
+    "event": {
+      "sequence_id": 1,
+      "activity": "presentazione",
+      "date": "1998-04-24",
+      "commissions": [],
+      "persons": [
+        "RONCHI"
+      ],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "camera"
+    },
+    "valid": false
+  },
+  {
+    "name": "extra key",
+    "event": {
+      "sequence_id": 1,
+      "activity": "presentazione",
+      "date": "1998-04-24",
+      "commissions": [],
+      "sede": null,
+      "persons": [
+        "RONCHI"
+      ],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "camera",
+      "note": "x"
+    },
+    "valid": false
+  },
+  {
+    "name": "bad activity",
+    "event": {
+      "sequence_id": 1,
+      "activity": "voto",
+      "date": "1998-04-24",
+      "commissions": [],
+      "sede": null,
+      "persons": [
+        "RONCHI"
+      ],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "camera"
+    },
+    "valid": false
+  },
+  {
+    "name": "bad date format",
+    "event": {
+      "sequence_id": 1,
+      "activity": "presentazione",
+      "date": "24/04/1998",
+      "commissions": [],
+      "sede": null,
+      "persons": [
+        "RONCHI"
+      ],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "camera"
+    },
+    "valid": false
+  },
+  {
+    "name": "impossible date",
+    "event": {
+      "sequence_id": 1,
+      "activity": "presentazione",
+      "date": "1998-02-30",
+      "commissions": [],
+      "sede": null,
+      "persons": [
+        "RONCHI"
+      ],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "camera"
+    },
+    "valid": false
+  },
+  {
+    "name": "date before 1948",
+    "event": {
+      "sequence_id": 1,
+      "activity": "presentazione",
+      "date": "1947-12-31",
+      "commissions": [],
+      "sede": null,
+      "persons": [
+        "RONCHI"
+      ],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "camera"
+    },
+    "valid": false
+  },
+  {
+    "name": "date after 2027",
+    "event": {
+      "sequence_id": 1,
+      "activity": "presentazione",
+      "date": "2028-01-01",
+      "commissions": [],
+      "sede": null,
+      "persons": [
+        "RONCHI"
+      ],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "camera"
+    },
+    "valid": false
+  },
+  {
+    "name": "lowercase person",
+    "event": {
+      "sequence_id": 1,
+      "activity": "presentazione",
+      "date": "1998-04-24",
+      "commissions": [],
+      "sede": null,
+      "persons": [
+        "Ronchi"
+      ],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "camera"
+    },
+    "valid": false
+  },
+  {
+    "name": "ed altri in persons",
+    "event": {
+      "sequence_id": 1,
+      "activity": "presentazione",
+      "date": "1998-04-24",
+      "commissions": [],
+      "sede": null,
+      "persons": [
+        "RONCHI ED ALTRI"
+      ],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "camera"
+    },
+    "valid": false
+  },
+  {
+    "name": "lowercase commission",
+    "event": {
+      "sequence_id": 1,
+      "activity": "presentazione",
+      "date": "1998-04-24",
+      "commissions": [
+        "Commissione 1"
+      ],
+      "sede": null,
+      "persons": [
+        "RONCHI"
+      ],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "camera"
+    },
+    "valid": false
+  },
+  {
+    "name": "bad sede",
+    "event": {
+      "sequence_id": 1,
+      "activity": "presentazione",
+      "date": "1998-04-24",
+      "commissions": [],
+      "sede": "plenaria",
+      "persons": [
+        "RONCHI"
+      ],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "camera"
+    },
+    "valid": false
+  },
+  {
+    "name": "bad chamber",
+    "event": {
+      "sequence_id": 1,
+      "activity": "presentazione",
+      "date": "1998-04-24",
+      "commissions": [],
+      "sede": null,
+      "persons": [
+        "RONCHI"
+      ],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "parlamento"
+    },
+    "valid": false
+  },
+  {
+    "name": "parere without consultiva",
+    "event": {
+      "sequence_id": 1,
+      "activity": "richiesta_parere",
+      "date": "1998-04-24",
+      "commissions": [],
+      "sede": null,
+      "persons": [
+        "RONCHI"
+      ],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "camera"
+    },
+    "valid": false
+  },
+  {
+    "name": "presentazione with sede",
+    "event": {
+      "sequence_id": 1,
+      "activity": "presentazione",
+      "date": "1998-04-24",
+      "commissions": [],
+      "sede": "referente",
+      "persons": [
+        "RONCHI"
+      ],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "camera"
+    },
+    "valid": false
+  },
+  {
+    "name": "sequence_id zero",
+    "event": {
+      "sequence_id": 0,
+      "activity": "presentazione",
+      "date": "1998-04-24",
+      "commissions": [],
+      "sede": null,
+      "persons": [
+        "RONCHI"
+      ],
+      "co_firmatari": false,
+      "con_modificazioni": false,
+      "atti_unificati": [],
+      "chamber": "camera"
+    },
+    "valid": false
+  }
+]

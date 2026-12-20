@@ -1,7 +1,14 @@
 import { createApp, ref, computed, nextTick, onMounted, onUnmounted } from "./vendor/vue.esm-browser.prod.js";
+import {
+  ACTIVITIES, SEDI, CHAMBERS, WORK_FORMAT,
+  loadTexts, segmentText, findDateSpans, validateEvents, checkWarnings,
+  renumber, parseAnnotationJson, parseNotesCsv, buildExport, buildWorkFile, sha256Hex,
+} from "./logic.js";
 
 const LOCKED_NULL_SEDE = new Set(["presentazione", "esame_aula", "relazione"]);
 const MAX_HISTORY = 50;
+const STORAGE_KEY = "event-annotator:session";
+const SAFE_USER_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 const MONTHS_IT = [
   { val: "01", label: "gen" },
@@ -112,6 +119,19 @@ function renderMarkdown(md) {
   return out.join("\n");
 }
 
+const REQUIRED_EVENT_DEFAULTS = {
+  sequence_id: 1,
+  activity: "presentazione",
+  date: null,
+  commissions: [],
+  sede: null,
+  persons: [],
+  co_firmatari: false,
+  con_modificazioni: false,
+  atti_unificati: [],
+  chamber: "camera",
+};
+
 // Campi pertinenti per ciascuna attività (gli altri restano nel JSON ma nascosti se vuoti)
 const ACTIVITY_FIELDS = {
   presentazione: new Set(["persons", "co_firmatari"]),
@@ -126,20 +146,30 @@ const ACTIVITY_FIELDS = {
 
 createApp({
   setup() {
-    // Launcher state
-    const launcherMode = ref(false);
-    const workspacePath = ref("");
-    const savedProjects = ref([]);
+    // Home state: un solo lavoro salvato nel browser (localStorage), niente lista di progetti
+    const launcherMode = ref(true);
+    const savedSession = ref(null);
+    const guidelines = ref("");
     const uploadForm = ref({
-      name: "",
-      user: "ME",
-      filename: "",
+      user: "",
+      csv_name: "",
       csv_text: "",
+      json_name: "",
+      json_text: "",
+      json_kind: "", // "work" (bozza) | "review" (annotazioni da rivedere)
+      notes_name: "",
+      notes_text: "",
       id_column: "case_id",
       text_column: "lavori_preparatori",
     });
     const uploadError = ref("");
     const uploading = ref(false);
+    const dirtySinceDownload = ref(false);
+
+    // Dati della sessione (non reattivi: la UI legge project/currentDoc/events)
+    let docs = [];
+    let session = null;
+    let csvText = "";
 
     // Active project state
     const project = ref(null);
@@ -150,7 +180,10 @@ createApp({
     const spansByRow = ref([]); // parallelo a events: [[start, end], ...] per riga
     const datePartsByRow = ref([]); // parallelo a events: { d, m, y } per selettore data
     const status = ref({ status: "todo", uncertain: false, note: "" });
+    const notes = ref([]);
     const validation = ref({ errors: [], warnings: [] });
+    const docFilter = ref("all"); // 'all' | 'errors' | 'notes'
+    const onlyFlaggedRows = ref(false);
 
     const selectedRow = ref(null);
     const hoveredRow = ref(null);
@@ -172,6 +205,27 @@ createApp({
     const canRedo = computed(() => redoStack.value.length > 0);
     const docErrors = computed(() => validation.value.errors.filter((e) => e.row === null));
     const docWarnings = computed(() => validation.value.warnings.filter((w) => w.row === null));
+    const docNotes = computed(() => notes.value.filter((n) => !n.rows || n.rows.length === 0));
+    const docsWithErrorsCount = computed(() => (project.value?.documents || []).filter((d) => d.error_count > 0).length);
+    const docsWithNotesCount = computed(() => (project.value?.documents || []).filter((d) => d.note_count > 0).length);
+    const filteredDocuments = computed(() => {
+      const docs = project.value?.documents || [];
+      const list = docs
+        .map((doc, origIdx) => ({ doc, origIdx }))
+        .filter(({ doc }) => {
+          if (docFilter.value === "errors") return doc.error_count > 0;
+          if (docFilter.value === "notes") return doc.note_count > 0;
+          return true;
+        });
+      // Mantieni sempre selezionabile il documento corrente nel dropdown
+      if (docs[currentIndex.value] && !list.some((x) => x.origIdx === currentIndex.value)) {
+        list.unshift({ doc: docs[currentIndex.value], origIdx: currentIndex.value });
+      }
+      return list;
+    });
+    const currentFilterPos = computed(() => filteredDocuments.value.findIndex((x) => x.origIdx === currentIndex.value));
+    const canPrevDoc = computed(() => currentFilterPos.value > 0);
+    const canNextDoc = computed(() => currentFilterPos.value >= 0 && currentFilterPos.value < filteredDocuments.value.length - 1);
     const docMeta = computed(() => {
       const m = currentDoc.value?.metadata || {};
       const known = new Set([
@@ -192,12 +246,21 @@ createApp({
         extra,
       };
     });
-    const guidelinesHtml = computed(() => renderMarkdown(project.value?.guidelines || ""));
+    const guidelinesHtml = computed(() => renderMarkdown(guidelines.value));
     const filteredBodies = computed(() => {
       const q = organQuery.value.trim().toUpperCase();
       if (!q) return UNNUMBERED_BODIES;
       return UNNUMBERED_BODIES.filter((b) => b.includes(q));
     });
+
+    function docOptionLabel(item) {
+      const { doc, origIdx } = item;
+      const total = project.value?.documents?.length || 0;
+      let label = `${origIdx + 1} / ${total} — ${doc.case_id} (${doc.status})`;
+      if (doc.error_count) label += ` [${doc.error_count} err]`;
+      if (doc.note_count) label += ` [${doc.note_count} note]`;
+      return label;
+    }
 
     function rowErrors(idx) {
       return validation.value.errors.filter((e) => e.row === idx);
@@ -205,12 +268,44 @@ createApp({
     function rowWarnings(idx) {
       return validation.value.warnings.filter((w) => w.row === idx);
     }
+    function rowNotes(idx) {
+      return notes.value.filter((n) => Array.isArray(n.rows) && n.rows.includes(idx));
+    }
+    function hasMissingKeys(ev) {
+      return Object.keys(REQUIRED_EVENT_DEFAULTS).some((k) => !(k in ev));
+    }
+    function repairMissingKeys(idx) {
+      pushUndo();
+      const ev = events.value[idx];
+      const fixed = {};
+      for (const [k, defVal] of Object.entries(REQUIRED_EVENT_DEFAULTS)) {
+        if (k in ev) fixed[k] = ev[k];
+        else fixed[k] = Array.isArray(defVal) ? [] : defVal;
+      }
+      if (fixed.activity === "richiesta_parere") fixed.sede = "consultiva";
+      events.value[idx] = fixed;
+      datePartsByRow.value[idx] = parseDateParts(fixed.date);
+      scheduleSave();
+    }
+    function setDocFilter(mode) {
+      docFilter.value = mode;
+      const list = filteredDocuments.value;
+      if (list.length > 0 && !list.some((x) => x.origIdx === currentIndex.value)) {
+        openDoc(list[0].origIdx);
+      } else if (mode !== "all") {
+        const match = (project.value?.documents || []).findIndex((d) =>
+          mode === "errors" ? d.error_count > 0 : d.note_count > 0
+        );
+        if (match >= 0 && match !== currentIndex.value) openDoc(match);
+      }
+    }
 
     function hasFieldValue(ev, field) {
       const val = ev[field];
+      if (val === undefined || val === null) return false;
       if (Array.isArray(val)) return val.length > 0;
       if (typeof val === "boolean") return val === true;
-      return val !== null && val !== "";
+      return val !== "";
     }
 
     function showField(ev, field) {
@@ -219,96 +314,206 @@ createApp({
       return allowed.has(field) || hasFieldValue(ev, field);
     }
 
-    // --- Launcher actions ---
-    async function loadLauncher() {
-      const res = await fetch("/api/projects");
-      const data = await res.json();
-      workspacePath.value = data.workspace || "";
-      savedProjects.value = data.projects || [];
-      if (data.active) {
-        launcherMode.value = false;
-        await loadProject();
-      } else {
-        project.value = null;
-        currentDoc.value = null;
-        launcherMode.value = true;
+    // --- Browser storage ---
+    function readStored() {
+      try {
+        return JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+      } catch {
+        return null;
       }
     }
 
-    async function onFileSelected(domEvent) {
+    function persist() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ session, csv_text: csvText }));
+        return true;
+      } catch (err) {
+        console.error(err); // es. spazio del browser esaurito: la bozza scaricata resta la copia sicura
+        return false;
+      }
+    }
+
+    function hasUndownloadedWork(stored) {
+      const s = stored?.session;
+      return Boolean(s && Object.keys(s.annotations || {}).length && (!s.downloaded_at || s.updated_at > s.downloaded_at));
+    }
+
+    // --- Home actions ---
+    function loadLauncher() {
+      const stored = readStored();
+      const s = stored?.session;
+      savedSession.value = s
+        ? {
+            csv_name: s.csv_name,
+            user: s.user,
+            mode: s.mode,
+            doc_count: s.doc_count,
+            done: Object.values(s.status || {}).filter((x) => x.status === "done").length,
+            updated_at: s.updated_at,
+            undownloaded: hasUndownloadedWork(stored),
+          }
+        : null;
+      project.value = null;
+      currentDoc.value = null;
+      launcherMode.value = true;
+    }
+
+    async function readFile(domEvent) {
       uploadError.value = "";
       const file = domEvent.target.files?.[0];
-      if (!file) return;
-      uploadForm.value.filename = file.name;
-      uploadForm.value.csv_text = await file.text();
-      if (!uploadForm.value.name) {
-        uploadForm.value.name = file.name.replace(/\.csv$/i, "").replace(/[^A-Za-z0-9_-]+/g, "_");
+      return file ? { name: file.name, text: await file.text() } : { name: "", text: "" };
+    }
+
+    async function onFileSelected(domEvent) {
+      const f = await readFile(domEvent);
+      uploadForm.value.csv_name = f.name;
+      uploadForm.value.csv_text = f.text;
+    }
+
+    async function onJsonSelected(domEvent) {
+      const f = await readFile(domEvent);
+      uploadForm.value.json_name = f.name;
+      uploadForm.value.json_text = f.text;
+      uploadForm.value.json_kind = "";
+      if (!f.text) return;
+      try {
+        const parsed = JSON.parse(f.text.replace(/^\uFEFF/, ""));
+        uploadForm.value.json_kind = parsed.format === WORK_FORMAT ? "work" : "review";
+        if (parsed.format === WORK_FORMAT && parsed.user) uploadForm.value.user = parsed.user;
+      } catch {
+        uploadError.value = "Il file JSON non è valido (per i JSONL usa: annotator convert).";
       }
+    }
+
+    async function onNotesFileSelected(domEvent) {
+      const f = await readFile(domEvent);
+      uploadForm.value.notes_name = f.name;
+      uploadForm.value.notes_text = f.text;
     }
 
     async function submitUpload() {
       uploadError.value = "";
+      const form = uploadForm.value;
+      const user = form.user.trim();
+      if (!SAFE_USER_RE.test(user)) {
+        uploadError.value = "ID annotatore: usa solo lettere, cifre, '-' o '_'.";
+        return;
+      }
+      const stored = readStored();
+      if (
+        hasUndownloadedWork(stored) &&
+        !confirm(`Nel browser c'è un lavoro su "${stored.session.csv_name}" non ancora scaricato come bozza. Verrà sostituito. Continuare?`)
+      ) return;
+
       uploading.value = true;
       try {
-        const res = await fetch("/api/projects/upload", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(uploadForm.value),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          uploadError.value = data.detail || "Errore nel caricamento CSV";
-          return;
+        const parsedDocs = loadTexts(form.csv_text, form.id_column.trim(), form.text_column.trim());
+        if (!parsedDocs.length) throw new Error("Il CSV non contiene documenti.");
+        const s = {
+          user,
+          csv_name: form.csv_name,
+          csv_sha256: await sha256Hex(form.csv_text),
+          id_column: form.id_column.trim(),
+          text_column: form.text_column.trim(),
+          doc_count: parsedDocs.length,
+          mode: "annotate",
+          blind: true,
+          annotations: {},
+          spans: {},
+          status: {},
+          notes: {},
+          last_index: 0,
+          updated_at: new Date().toISOString(),
+          downloaded_at: null,
+        };
+        if (form.json_text) {
+          const { annotations, work } = parseAnnotationJson(form.json_text, new Set(parsedDocs.map((d) => d.case_id)));
+          s.annotations = annotations;
+          if (work) {
+            if (
+              work.csv_sha256 && s.csv_sha256 && work.csv_sha256 !== s.csv_sha256 &&
+              !confirm("La bozza è stata creata con un CSV diverso: le frasi collegate potrebbero risultare sfasate. Continuare?")
+            ) return;
+            Object.assign(s, {
+              mode: work.mode || "annotate",
+              blind: work.blind ?? true,
+              spans: work.spans || {},
+              status: work.status || {},
+              notes: work.notes || {},
+              last_index: work.last_index || 0,
+              downloaded_at: work.saved_at || null,
+            });
+          } else {
+            s.mode = "review";
+            s.blind = false;
+          }
         }
-        launcherMode.value = false;
-        await loadProject();
+        if (form.notes_text) s.notes = parseNotesCsv(form.notes_text);
+
+        docs = parsedDocs;
+        session = s;
+        csvText = form.csv_text;
+        if (!persist()) uploadError.value = "Spazio del browser insufficiente: scarica spesso la bozza.";
+        dirtySinceDownload.value = !form.json_text;
+        startProject();
       } catch (err) {
-        uploadError.value = String(err);
+        uploadError.value = err.message || String(err);
       } finally {
         uploading.value = false;
       }
     }
 
-    async function openSavedProject(name, user) {
+    function resumeStored() {
       uploadError.value = "";
-      const res = await fetch("/api/projects/open", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, user }),
-      });
-      if (!res.ok) {
-        const data = await res.json();
-        uploadError.value = data.detail || "Impossibile aprire il progetto";
-        return;
+      const stored = readStored();
+      try {
+        docs = loadTexts(stored.csv_text, stored.session.id_column, stored.session.text_column);
+        session = stored.session;
+        csvText = stored.csv_text;
+        dirtySinceDownload.value = hasUndownloadedWork(stored);
+        startProject();
+      } catch (err) {
+        uploadError.value = `Impossibile riprendere il lavoro salvato: ${err.message || err}`;
       }
+    }
+
+    function docErrorCount(id) {
+      const evs = session.annotations[id] || [];
+      return evs.length || session.mode === "review" ? validateEvents(evs).length : 0;
+    }
+
+    function startProject() {
+      project.value = {
+        name: session.csv_name,
+        user: session.user,
+        mode: session.mode,
+        blind: session.blind,
+        enums: { activities: ACTIVITIES, sedi: SEDI, chambers: CHAMBERS },
+        documents: docs.map((d) => ({
+          case_id: d.case_id,
+          metadata: d.metadata,
+          status: session.status[d.case_id]?.status || "todo",
+          uncertain: Boolean(session.status[d.case_id]?.uncertain),
+          error_count: docErrorCount(d.case_id),
+          note_count: (session.notes[d.case_id] || []).length,
+        })),
+      };
       launcherMode.value = false;
-      await loadProject();
+      const idx = Number(session.last_index) || 0;
+      openDoc(idx >= 0 && idx < docs.length ? idx : 0);
     }
 
-    async function backToLauncher() {
-      if (saveTimer) await saveNow();
-      await fetch("/api/projects/close", { method: "POST" });
-      await loadLauncher();
+    function backToLauncher() {
+      if (saveTimer) saveNow();
+      uploadForm.value = { ...uploadForm.value, csv_name: "", csv_text: "", json_name: "", json_text: "", json_kind: "", notes_name: "", notes_text: "" };
+      uploadError.value = "";
+      loadLauncher();
     }
 
-    // --- Export from browser ---
-    async function triggerDownload(url, fallbackName) {
-      const res = await fetch(url);
-      if (res.status === 400) {
-        const data = await res.json();
-        exportErrorsModal.value = data.errors || [];
-        return;
-      }
-      if (!res.ok) {
-        alert(`Errore durante l'export (HTTP ${res.status})`);
-        return;
-      }
-      const blob = await res.blob();
-      const cd = res.headers.get("Content-Disposition") || "";
-      const m = cd.match(/filename="([^"]+)"/);
-      const filename = m ? m[1] : fallbackName;
+    // --- Download (export validato e bozza di lavoro) ---
+    function download(content, filename) {
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
+      a.href = URL.createObjectURL(new Blob([content], { type: "application/json;charset=utf-8" }));
       a.download = filename;
       document.body.appendChild(a);
       a.click();
@@ -316,14 +521,23 @@ createApp({
       URL.revokeObjectURL(a.href);
     }
 
-    async function exportJson() {
-      if (saveTimer) await saveNow();
-      await triggerDownload("/api/export", `annotation_${project.value.user}.json`);
+    function exportJson() {
+      if (saveTimer) saveNow();
+      const { content, errors } = buildExport(docs.map((d) => d.case_id), session.annotations);
+      if (errors.length) {
+        exportErrorsModal.value = errors;
+        return;
+      }
+      download(content, `annotation_${session.user}.json`);
     }
 
-    async function downloadDraft() {
+    function downloadDraft() {
+      if (saveTimer) saveNow();
       exportErrorsModal.value = [];
-      await triggerDownload("/api/export?draft=true", `draft_annotation_${project.value.user}.json`);
+      session.downloaded_at = new Date().toISOString();
+      download(buildWorkFile(session, docs.map((d) => d.case_id)), `bozza_${session.user}.json`);
+      persist();
+      dirtySinceDownload.value = false;
     }
 
     function jumpToDocId(caseId) {
@@ -374,73 +588,65 @@ createApp({
       saveTimer = setTimeout(saveNow, 500);
     }
 
-    async function saveNow() {
-      if (!currentDoc.value) return;
+    function saveNow() {
+      if (!currentDoc.value || !session) return;
       if (saveTimer) {
         clearTimeout(saveTimer);
         saveTimer = null;
       }
-      saveState.value = "saving";
-      try {
-        const res = await fetch(`/api/doc/${encodeURIComponent(currentDoc.value.case_id)}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            events: events.value,
-            spans: serializeSpans(),
-            status: status.value,
-          }),
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        validation.value = data.validation;
-        if (data.status && data.status.status) {
-          status.value.status = data.status.status;
-          project.value.documents[currentIndex.value].status = data.status.status;
-        }
-        saveState.value = "saved";
-      } catch (err) {
-        console.error(err);
-        saveState.value = "error";
-      }
+      const id = currentDoc.value.case_id;
+      const errors = validateEvents(events.value);
+      validation.value = { errors, warnings: checkWarnings(events.value) };
+      if (status.value.status === "done" && errors.length) status.value.status = "in_progress"; // "fatto" solo senza errori
+
+      session.annotations[id] = JSON.parse(JSON.stringify(renumber(events.value)));
+      session.spans[id] = serializeSpans();
+      const prev = session.status[id] || {};
+      const now = new Date().toISOString();
+      session.status[id] = {
+        status: status.value.status,
+        uncertain: Boolean(status.value.uncertain),
+        note: String(status.value.note || ""),
+        started_at: prev.started_at || now,
+        updated_at: now,
+      };
+      const summary = project.value.documents[currentIndex.value];
+      summary.error_count = errors.length;
+      summary.status = status.value.status;
+      session.updated_at = now;
+      dirtySinceDownload.value = true;
+      saveState.value = persist() ? "saved" : "error";
     }
 
-    async function loadProject() {
-      const res = await fetch("/api/project");
-      if (!res.ok) {
-        launcherMode.value = true;
-        return;
-      }
-      project.value = await res.json();
-      if (project.value.documents.length > 0) {
-        const savedIdx = Number(localStorage.getItem(`ea_last_${project.value.name}_${project.value.user}`) || 0);
-        const startIdx = savedIdx >= 0 && savedIdx < project.value.documents.length ? savedIdx : 0;
-        await openDoc(startIdx);
-      }
-    }
-
-    async function openDoc(idx) {
-      if (saveTimer) await saveNow();
+    function openDoc(idx) {
+      if (saveTimer) saveNow();
       currentIndex.value = idx;
-      const docId = project.value.documents[idx].case_id;
-      localStorage.setItem(`ea_last_${project.value.name}_${project.value.user}`, String(idx));
+      session.last_index = idx;
+      const doc = docs[idx];
+      const id = doc.case_id;
 
-      const res = await fetch(`/api/doc/${encodeURIComponent(docId)}`);
-      const data = await res.json();
-      currentDoc.value = data;
-      events.value = data.events || [];
-      const loadedSpans = data.spans || [];
+      currentDoc.value = {
+        case_id: id,
+        text: doc.text,
+        metadata: doc.metadata,
+        sections: segmentText(doc.text),
+        date_spans: findDateSpans(doc.text),
+      };
+      events.value = JSON.parse(JSON.stringify(session.annotations[id] || []));
+      const loadedSpans = session.spans[id] || [];
       spansByRow.value = events.value.map((_, i) => {
         const found = loadedSpans.find((s) => s.sequence_id === i + 1);
         return found ? found.spans : [];
       });
       datePartsByRow.value = events.value.map((ev) => parseDateParts(ev.date));
-      status.value = {
-        status: data.status?.status || "todo",
-        uncertain: Boolean(data.status?.uncertain),
-        note: data.status?.note || "",
+      const st = session.status[id] || {};
+      status.value = { status: st.status || "todo", uncertain: Boolean(st.uncertain), note: st.note || "" };
+      notes.value = session.notes[id] || [];
+      validation.value = {
+        errors: events.value.length || session.mode === "review" ? validateEvents(events.value) : [],
+        warnings: checkWarnings(events.value),
       };
-      validation.value = data.validation || { errors: [], warnings: [] };
+      project.value.documents[idx].error_count = validation.value.errors.length;
       selectedRow.value = events.value.length ? 0 : null;
       hoveredRow.value = null;
       undoStack.value = [];
@@ -449,11 +655,13 @@ createApp({
     }
 
     function prevDoc() {
-      if (currentIndex.value > 0) openDoc(currentIndex.value - 1);
+      const pos = currentFilterPos.value;
+      if (pos > 0) openDoc(filteredDocuments.value[pos - 1].origIdx);
     }
     function nextDoc() {
-      if (project.value && currentIndex.value < project.value.documents.length - 1) {
-        openDoc(currentIndex.value + 1);
+      const pos = currentFilterPos.value;
+      if (pos >= 0 && pos < filteredDocuments.value.length - 1) {
+        openDoc(filteredDocuments.value[pos + 1].origIdx);
       }
     }
 
@@ -492,24 +700,14 @@ createApp({
         });
       });
 
-      const allLinkedFlat = spansByRow.value.flat();
-      const eventDates = new Set(events.value.map((e) => e.date).filter(Boolean));
-      const entries = currentDoc.value?.date_entries || (currentDoc.value?.date_spans || []).map(([s, e]) => ({ start: s, end: e, dates: [] }));
-      const uncoveredDates = entries
-        .filter(({ start: ds, end: de, dates }) => {
-          if (!(de > secStart && ds < secEnd)) return false;
-          const bySpan = allLinkedFlat.some(([s, e]) => s < de && ds < e);
-          const byDate = dates.length > 0 && dates.every((d) => eventDates.has(d));
-          return !bySpan && !byDate;
-        })
-        .map(({ start, end }) => [start, end]);
+      const dateSpans = (currentDoc.value?.date_spans || []).filter(([ds, de]) => de > secStart && ds < secEnd);
 
       const pts = new Set([0, len]);
       linked.forEach(({ s, e }) => {
         pts.add(Math.max(0, s - secStart));
         pts.add(Math.min(len, e - secStart));
       });
-      uncoveredDates.forEach(([s, e]) => {
+      dateSpans.forEach(([s, e]) => {
         pts.add(Math.max(0, s - secStart));
         pts.add(Math.min(len, e - secStart));
       });
@@ -525,12 +723,12 @@ createApp({
         const covering = linked.filter(({ s, e }) => s <= absA && e >= absB).map((x) => x.rowIdx);
         const isLinked = covering.length > 0;
         const isActive = activeRow !== null && covering.includes(activeRow);
-        const isUncoveredDate = !isLinked && uncoveredDates.some(([s, e]) => s <= absA && e >= absB);
+        const isDate = !isLinked && dateSpans.some(([s, e]) => s <= absA && e >= absB);
         chunks.push({
           text: sec.text.slice(a, b),
           isLinked,
           isActive,
-          isUncoveredDate,
+          isDate,
           rowIdx: isActive ? activeRow : isLinked ? covering[0] : null,
         });
       }
@@ -691,6 +889,7 @@ createApp({
 
     function toggleCommission(ev, num) {
       pushUndo();
+      if (!Array.isArray(ev.commissions)) ev.commissions = [];
       const label = `COMMISSIONE ${num}`;
       const pos = ev.commissions.indexOf(label);
       if (pos >= 0) ev.commissions.splice(pos, 1);
@@ -708,6 +907,7 @@ createApp({
         .map((s) => (toUpper ? s.toUpperCase() : s));
       if (!items.length) return;
       pushUndo();
+      if (!Array.isArray(ev[field])) ev[field] = [];
       for (const val of items) {
         if (!ev[field].includes(val)) ev[field].push(val);
       }
@@ -722,6 +922,7 @@ createApp({
 
     function pickOrganBody(ev, body) {
       pushUndo();
+      if (!Array.isArray(ev.commissions)) ev.commissions = [];
       if (!ev.commissions.includes(body)) ev.commissions.push(body);
       organQuery.value = "";
       openOrganRow.value = null;
@@ -855,13 +1056,18 @@ createApp({
     }
 
     function onBeforeUnload(e) {
-      if (saveState.value === "saving" || saveTimer !== null) {
+      if (saveTimer) saveNow(); // localStorage è sincrono: basta svuotare il debounce
+      if (saveState.value === "error") {
         e.preventDefault();
         e.returnValue = "";
       }
     }
 
     onMounted(() => {
+      fetch("guidelines.md")
+        .then((r) => (r.ok ? r.text() : ""))
+        .then((t) => (guidelines.value = t))
+        .catch(() => {});
       loadLauncher();
       window.addEventListener("keydown", onKeyDown);
       window.addEventListener("beforeunload", onBeforeUnload);
@@ -875,13 +1081,14 @@ createApp({
       MONTHS_IT, displayText, guidelinesHtml,
       openOrganRow, organQuery, filteredBodies,
       openOrganMenu, pickOrganBody, commitOrganInput, onOrganBlur,
-      launcherMode, workspacePath, savedProjects, uploadForm, uploadError, uploading,
-      onFileSelected, submitUpload, openSavedProject, backToLauncher,
+      launcherMode, savedSession, guidelines, uploadForm, uploadError, uploading, dirtySinceDownload,
+      onFileSelected, onJsonSelected, onNotesFileSelected, submitUpload, resumeStored, backToLauncher,
       exportJson, downloadDraft, exportErrorsModal, jumpToDocId,
-      project, currentIndex, currentDoc, events, spansByRow, datePartsByRow, status, validation,
+      project, currentIndex, currentDoc, events, spansByRow, datePartsByRow, status, notes, validation,
+      docFilter, onlyFlaggedRows, filteredDocuments, docsWithErrorsCount, docsWithNotesCount, canPrevDoc, canNextDoc,
       selectedRow, hoveredRow, dragArmedRow, dragFromRow, dragOverRow, saveState, showHelp, showGuidelines,
-      canUndo, canRedo, docErrors, docWarnings, docMeta,
-      rowErrors, rowWarnings, showField, sectionChunks,
+      canUndo, canRedo, docErrors, docWarnings, docNotes, docMeta, docOptionLabel,
+      rowErrors, rowWarnings, rowNotes, hasMissingKeys, repairMissingKeys, setDocFilter, showField, sectionChunks,
       openDoc, prevDoc, nextDoc, scheduleSave,
       selectRow, createEventFromActivity, linkSelectionToRow, clearRowSpans,
       onDragStart, onDragOver, onDragLeave, onDrop, onDragEnd,
