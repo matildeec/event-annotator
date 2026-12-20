@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Italian Lawmaking Event Annotator</title>
-  <link rel="stylesheet" href="style.css?v=11" />
+  <link rel="stylesheet" href="style.css?v=12" />
 </head>
 <body>
   <div id="app" v-cloak>
@@ -26,7 +26,7 @@
               <input type="file" accept=".csv,text/csv" @change="onFileSelected" aria-label="CSV delle leggi" />
               <span class="drop-step">1 · obbligatorio</span>
               <span class="drop-title">{{ uploadForm.csv_name || "CSV delle leggi" }}</span>
-              <span class="drop-hint">{{ uploadForm.csv_text ? "File pronto · clicca per cambiarlo" : "Il file ricevuto dal coordinatore" }}</span>
+              <span class="drop-hint">{{ uploadForm.csv_text ? "File pronto · clicca per cambiarlo" : "Il file dei testi dei lavori preparatori da annotare" }}</span>
             </label>
             <label class="drop" :class="{ filled: uploadForm.json_kind }">
               <input type="file" accept=".json" @change="onJsonSelected" aria-label="Bozza o file da rivedere (.json)" />
@@ -54,7 +54,7 @@
         <ul class="home-notes">
           <li>I testi e le annotazioni restano in questo browser: nulla viene inviato in rete.</li>
           <li>Il lavoro si salva da solo e si riapre quando torni su questa pagina. A fine sessione scarica la <strong>Bozza</strong> per riprendere su un altro computer.</li>
-          <li>Quando hai finito, <strong>Esporta</strong> il file finale e invialo al coordinatore.</li>
+          <li>Quando hai finito, <strong>Esporta</strong> il file finale.</li>
         </ul>
       </div>
     </div>
@@ -273,7 +273,7 @@
                     class="date-clear"
                     v-if="datePartsByRow[idx].d || datePartsByRow[idx].m || datePartsByRow[idx].y"
                     @click="clearDate(idx)"
-                    title="Imposta data a null"
+                    title="Nessuna data (il testo non la indica)"
                   >×</button>
                 </div>
 
@@ -401,7 +401,7 @@
           <button @click="exportErrorsModal = []">Chiudi</button>
         </div>
         <p class="modal-note">
-          Clicca su un documento per aprirlo e completarlo, oppure scarica la bozza di lavoro per continuare più tardi.
+          Clicca su una legge per aprirla e completarlo, oppure scarica la bozza di lavoro per continuare più tardi.
         </p>
         <div class="export-err-list">
           <div
@@ -411,7 +411,7 @@
             @click="jumpToDocId(err.case_id)"
           >
             <strong>{{ err.case_id }}</strong>
-            <span v-if="err.row !== null"> (riga {{ err.row + 1 }})</span>: {{ err.message }}
+            <span v-if="err.row !== null"> (evento {{ err.row + 1 }})</span>: {{ err.message }}
           </div>
           <div class="export-err-more" v-if="exportErrorsModal.length > 60">
             ... e altri {{ exportErrorsModal.length - 60 }} errori.
@@ -450,12 +450,12 @@
         <ul class="shortcuts-list">
           <li><kbd>1–8</kbd> Crea evento dalla selezione corrente</li>
           <li><kbd>L</kbd> Collega la frase selezionata all'evento scelto</li>
-          <li><kbd>J</kbd> / <kbd>K</kbd> Riga successiva / precedente</li>
+          <li><kbd>J</kbd> / <kbd>K</kbd> Evento successivo / precedente</li>
           <li>Trascina una scheda da <strong>⋮⋮</strong> per spostare l'evento</li>
-          <li><kbd>Ctrl/Cmd+D</kbd> Duplica riga (focus immediato sul giorno)</li>
+          <li><kbd>Ctrl/Cmd+D</kbd> Duplica l'evento selezionato</li>
           <li><kbd>Ctrl/Cmd+Z</kbd> / <kbd>Shift+Ctrl/Cmd+Z</kbd> Annulla / Ripeti</li>
           <li>Clic su una data evidenziata: la inserisce nell'evento selezionato</li>
-          <li><kbd>Ctrl/Cmd+←</kbd> / <kbd>→</kbd> Documento precedente / successivo</li>
+          <li><kbd>Ctrl/Cmd+←</kbd> / <kbd>→</kbd> Legge precedente / successiva</li>
           <li><kbd>G</kbd> Apri / chiudi le linee guida</li>
           <li><kbd>?</kbd> Apri / chiudi questa finestra</li>
         </ul>
@@ -463,6 +463,6 @@
     </div>
   </div>
 
-  <script type="module" src="app.js?v=11"></script>
+  <script type="module" src="app.js?v=12"></script>
 </body>
 </html>

@@ -77,7 +77,7 @@ export function loadTexts(csvText, idColumn = "case_id", textColumn = "lavori_pr
     const row = Object.fromEntries(header.map((h, i) => [h, cells[i] ?? ""]));
     const id = (row[idColumn] || "").trim();
     if (!id) continue;
-    if (seen.has(id)) throw new Error(`ID documento duplicato nel CSV: "${id}"`);
+    if (seen.has(id)) throw new Error(`Legge ripetuta nel CSV: "${id}" compare più di una volta nella colonna case_id`);
     seen.add(id);
     const metadata = {};
     for (const h of header) if (h !== idColumn && h !== textColumn) metadata[h] = row[h];
@@ -259,7 +259,7 @@ export function parseAnnotationJson(text, validIds) {
   try {
     parsed = JSON.parse(text.replace(/^\uFEFF/, ""));
   } catch {
-    throw new Error("Il file non è un JSON valido (per i JSONL usa: annotator convert)");
+    throw new Error("Il file non è un JSON valido");
   }
   if (!parsed || !Array.isArray(parsed.casi)) throw new Error('Formato non riconosciuto: manca la lista "casi"');
   const annotations = {};
@@ -269,7 +269,7 @@ export function parseAnnotationJson(text, validIds) {
     annotations[item.case_id.trim()] = item.eventi;
   });
   const unknown = Object.keys(annotations).filter((id) => !validIds.has(id));
-  if (unknown.length) throw new Error(`Il file contiene ID assenti dal CSV: ${unknown.slice(0, 8).join(", ")}`);
+  if (unknown.length) throw new Error(`Il file JSON contiene leggi che non sono nel CSV: ${unknown.slice(0, 8).join(", ")}`);
   return { annotations, work: parsed.format === WORK_FORMAT ? parsed : null };
 }
 

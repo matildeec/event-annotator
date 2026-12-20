@@ -3,7 +3,7 @@ import {
   ACTIVITIES, SEDI, CHAMBERS, WORK_FORMAT,
   loadTexts, segmentText, findDateEntries, validateEvents, checkWarnings,
   renumber, parseAnnotationJson, buildExport, buildWorkFile, sha256Hex,
-} from "./logic.js?v=11";
+} from "./logic.js?v=12";
 
 const LOCKED_NULL_SEDE = new Set(["presentazione", "esame_aula", "relazione"]);
 const MAX_HISTORY = 50;
@@ -357,7 +357,7 @@ createApp({
         uploadForm.value.json_kind = parsed.format === WORK_FORMAT ? "work" : "review";
         if (parsed.format === WORK_FORMAT && parsed.user) uploadForm.value.user = parsed.user;
       } catch {
-        uploadError.value = "Il file JSON non è valido (per i JSONL usa: annotator convert).";
+        uploadError.value = "Il file JSON non è valido.";
       }
     }
 
@@ -366,7 +366,7 @@ createApp({
       const form = uploadForm.value;
       const user = form.user.trim();
       if (!SAFE_USER_RE.test(user)) {
-        uploadError.value = "ID annotatore: usa solo lettere, cifre, '-' o '_'.";
+        uploadError.value = "ID annotatore: usa solo lettere, cifre, '-' o '_', senza spazi.";
         return;
       }
       const stored = readStored();
@@ -378,7 +378,7 @@ createApp({
       uploading.value = true;
       try {
         const parsedDocs = loadTexts(form.csv_text);
-        if (!parsedDocs.length) throw new Error("Il CSV non contiene documenti.");
+        if (!parsedDocs.length) throw new Error("Il CSV non contiene leggi.");
         const s = {
           user,
           csv_name: form.csv_name,

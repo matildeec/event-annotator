@@ -23,7 +23,7 @@ test("CSV with quotes, commas, newlines and BOM", () => {
   assert.equal(docs[0].text, 'Testo, con "virgolette"\nsu due righe');
   assert.deepEqual(docs[1].metadata, { legislature: "14" });
   assert.throws(() => loadTexts("id,x\n1,2"), /colonne/);
-  assert.throws(() => loadTexts("case_id,lavori_preparatori\nA,x\nA,y"), /duplicato/);
+  assert.throws(() => loadTexts("case_id,lavori_preparatori\nA,x\nA,y"), /ripetuta/);
 });
 
 test("chamber sections, including 'deputati: (atto ...)' and typos", () => {

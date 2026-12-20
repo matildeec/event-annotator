@@ -56,7 +56,7 @@ The entry is shown only for laws that have it. The full parliamentary documents 
 
    Only `case_id` and `lavori_preparatori` are required: the other columns only help to recognise the law while annotating, and any further column is shown as well. Column order does not matter. Texts with commas, quotes or line breaks must be enclosed in double quotes, as spreadsheet programs do automatically when saving as CSV.
 
-2. **Open the [live app](https://matildeec.github.io/italian-lawmaking-event-annotator/)**, choose the CSV and enter your name or initials. To resume a draft or review an existing file, also choose the `.json` file in the second box.
+2. **Open the [live app](https://matildeec.github.io/italian-lawmaking-event-annotator/)**, choose the CSV and enter an annotator ID (e.g. your initials; it names the exported files). To resume a draft or review an existing file, also choose the `.json` file in the second box.
 3. **Annotate**: select a phrase in the text and press `1–8` to create an event, then fill in its fields. Click a highlighted date to put it into the selected event.
 4. **Save**: the work saves itself in the browser and reopens when you come back. Click **Bozza** to download a draft and continue on another computer.
 5. **Export**: click **Esporta** to download `annotation_<ID>.json`. Export is blocked while any law has errors.
