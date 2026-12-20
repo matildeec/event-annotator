@@ -74,7 +74,7 @@ Each law is a list of events, ordered as in the text. All 10 keys are always pre
 | `date` | `str \| null` | real calendar date `YYYY-MM-DD`, from 1948 to today; `null` only if the text gives none |
 | `commissions` | `list[str]` | uppercase; numbered committees as `COMMISSIONE <n>` |
 | `sede` | enum \| `null` | `referente`, `legislativa`, `deliberante`, `redigente`, `consultiva` |
-| `persons` | `list[str]` | uppercase name and surname, no titles, no `"ed altri"` |
+| `persons` | `list[str]` | uppercase names as written in the text, no titles, no `"ed altri"` |
 | `co_firmatari` | `bool` | `true` for "ed altri" and similar |
 | `con_modificazioni` | `bool` | `true` if approved "con modificazioni" |
 | `atti_unificati` | `list[str]` | numbers of bills merged into the main bill |

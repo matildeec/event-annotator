@@ -28,9 +28,12 @@
 
 ### 3. Commissioni
 
-- Commissioni permanenti numerate: `COMMISSIONE <numero arabo>` (usa i bottoni `1–14`).
+- Commissioni permanenti numerate: `COMMISSIONE <numero arabo>` (usa i bottoni `1–14`). Es. *"2a commissione"* → `COMMISSIONE 2`.
 - Giunte, Comitati, Commissioni speciali o bicamerali: **nome completo** come nel testo, in **MAIUSCOLO**, senza preposizioni iniziali (es. `COMMISSIONE PER LE QUESTIONI REGIONALI`).
-- Più commissioni nella stessa data (*Commissioni riunite*, *pareri delle Commissioni I, II e IV*) → **1 evento** con tutte le commissioni. Date diverse → 1 evento per data.
+- Non riportare i motivi dell'assegnazione (es. *"per i presupposti di costituzionalità"*): solo il nome della commissione.
+- Se chi agisce non è un organo parlamentare, lascia le commissioni vuote.
+- Più commissioni nella stessa data (*Commissioni riunite*, *pareri delle Commissioni I, II e IV*) → **1 evento** con tutte le commissioni.
+- Date diverse (*"parere delle Commissioni 1, 2, 3 il 3, 4, 5 giugno"*) → 1 evento per data, ciascuno **solo con la commissione di quel giorno**.
 - Assegnazione con pareri → `assegnazione` (commissione principale) + `richiesta_parere` (tutte le commissioni consultive, stessa data).
 - Se l'esame non ripete la commissione (*"Esaminato dalla commissione..."*), usa quella dell'assegnazione.
 
@@ -42,7 +45,7 @@
 
 ### 5. Persone e co-firmatari
 
-- Nome e cognome in **MAIUSCOLO**, **senza titoli** (`on.`, `sen.`, `Ministro`, …).
+- Il nome **così come compare nel testo** (spesso solo il cognome: *"(DE MITA)"* → `DE MITA`), in **MAIUSCOLO** e **senza titoli** (`on.`, `sen.`, `Ministro`, …). Non aggiungere nomi di battesimo che il testo non riporta.
 - Mai scrivere `ed altri` tra le persone: spunta `co_firmatari`.
 - Non inserire i parlamentari citati tra parentesi accanto agli atti di un *"Testo unificato"*.
 
